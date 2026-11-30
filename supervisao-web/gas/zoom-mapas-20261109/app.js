@@ -257,8 +257,8 @@ function bindShell(){
     if(!e.target.closest('.multi-select')) $$('.multi-select.open').forEach(x=>x.classList.remove('open'));
   });
   $('#clearFilters').addEventListener('click',()=>{
-    const latest=state.dimensions?.latest?new Date(state.dimensions.latest):new Date();
-    state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.getFullYear()),month:String(latest.getMonth()+1),supervisor:[],rca:[],department:[]};
+    const latest=latestYearMonth(state.dimensions?.latest);
+    state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.year),month:String(latest.month),supervisor:[],rca:[],department:[]};
     state.selectedOrderStatus='';state.selectedOrderClient='';state.selectedOrderKey='';state.orderClientQuery='';
     syncUiFromFilters(); queryPage();
   });
@@ -499,12 +499,17 @@ function handleMultiChange(id){
   state.selectedCity='Todos';
   queryPage();
 }
+// A data da última venda vem em UTC (meia-noite); ler em UTC evita cair no mês anterior no dia 1º.
+function latestYearMonth(value){
+  if(value){const x=new Date(value);if(!isNaN(x))return {year:x.getUTCFullYear(),month:x.getUTCMonth()+1};}
+  const now=new Date();return {year:now.getFullYear(),month:now.getMonth()+1};
+}
 function setupFilters(){
   const d=state.dimensions||{};
-  const latest=d.latest?new Date(d.latest):new Date();
-  const defaultYear=d.years?.includes(latest.getFullYear())?latest.getFullYear():(d.years?.[0]||'Todos');
+  const latest=latestYearMonth(d.latest);
+  const defaultYear=d.years?.includes(latest.year)?latest.year:(d.years?.[0]||'Todos');
   state.filters.year=String(defaultYear);
-  state.filters.month=String(latest.getMonth()+1);
+  state.filters.month=String(latest.month);
   state.filters.supervisor=normalizeMulti(state.filters.supervisor);
   state.filters.rca=normalizeMulti(state.filters.rca);
   state.filters.department=normalizeMulti(state.filters.department);
