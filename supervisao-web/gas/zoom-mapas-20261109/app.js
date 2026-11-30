@@ -420,6 +420,15 @@ function renderBaseUpdate(info={}){
   const stamp=date?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(date)):'';
   const status=info.background||state.updatingInBackground?' · atualizando em segundo plano…':info.updateError?' · Atualização com pendência':info.updating?' · Atualizando automaticamente…':'';
   node.textContent=(stamp?'Última atualização: '+stamp:'')+status;node.dateTime=date||'';node.title=info.updateError||info.updateStage||'';
+  state.baseInfo={stamp,busy:!!(info.background||state.updatingInBackground||info.updating),error:info.updateError||'',stage:info.updateStage||''};
+  renderBaseBadge();
+}
+// Selo discreto no topo das páginas novas: horário da última atualização e se há uma em andamento.
+function renderBaseBadge(){
+  const el=$('#ovBaseStatus'),b=state.baseInfo;if(!el||!b)return;
+  el.classList.toggle('busy',b.busy);el.classList.toggle('warn',!b.busy&&!!b.error);
+  el.innerHTML='<i></i>'+(b.busy?'Atualizando…':b.error?'Atualização com pendência':'Atualizado')+(b.stamp?' · '+esc(b.stamp):'');
+  el.title=b.busy?'Há uma atualização automática das bases em andamento. A tela continua com os dados anteriores até terminar.':b.error?b.error:'Horário da última atualização das bases comerciais'+(b.stage?' · '+b.stage:'');
 }
 async function checkAutomaticUpdate(){
  if(state.module&&state.module!=='commercial')return;
@@ -963,8 +972,9 @@ function ovMonthReady(){return /^20\d{2}$/.test(String(state.filters.year))&&/^(
 // Ferramentas do topo (só aparecem na Visão Geral): data de corte, margem e imagem.
 function ovEnsureTopTools(){
   const right=$('.topbar-right');if(!right||$('#ovTopTools'))return;
-  right.insertAdjacentHTML('afterbegin',`<div id="ovTopTools" class="ov-only ov-top-tools"><span id="ovCutoff" class="ov-cutoff">Corte dos dados: <b>—</b></span><label id="ovMarginToggle" class="ov-margin-toggle ov-noprint" hidden><input type="checkbox" id="companyShowMargin"> Mostrar margem</label><label id="projOpenToggle" class="ov-margin-toggle proj-open-toggle ov-noprint" title="Ligada: projeção = faturado no mês + todos os pedidos em aberto (inclusive bloqueados). Desligada: ritmo de dias úteis."><input type="checkbox" id="projOpenBox"> Projeção com pedidos em aberto</label></div>`);
+  right.insertAdjacentHTML('afterbegin',`<div id="ovTopTools" class="ov-only ov-top-tools"><span id="ovBaseStatus" class="ov-base-status ov-noprint"></span><span id="ovCutoff" class="ov-cutoff">Corte dos dados: <b>—</b></span><label id="ovMarginToggle" class="ov-margin-toggle ov-noprint" hidden><input type="checkbox" id="companyShowMargin"> Mostrar margem</label><label id="projOpenToggle" class="ov-margin-toggle proj-open-toggle ov-noprint" title="Ligada: projeção = faturado no mês + todos os pedidos em aberto (inclusive bloqueados). Desligada: ritmo de dias úteis."><input type="checkbox" id="projOpenBox"> Projeção com pedidos em aberto</label></div>`);
   right.insertAdjacentHTML('beforeend',`<button type="button" class="btn ov-only ov-noprint" id="ovCopy">Copiar imagem</button><button type="button" class="btn primary ov-only ov-noprint" id="ovDownload">Baixar imagem</button>`);
+  renderBaseBadge();
   $('#ovCopy').onclick=()=>ovExport('copy');$('#ovDownload').onclick=()=>ovExport('download');
   $('#projOpenBox').checked=PROJ.open;
   $('#projOpenBox').onchange=e=>{PROJ.open=e.target.checked;try{localStorage.setItem('projComAbertos',PROJ.open?'1':'0');}catch{}COMPANY.payload=null;TEAMS.payload=null;queryPage();};

@@ -892,6 +892,12 @@ body.ov-page[data-module=commercial] #pageSubtitle{font-size:12.5px!important;co
 body.ov-page[data-module=commercial] .topbar-right{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .ov-top-tools{align-items:center;gap:12px;font-size:12px;color:#5b6785}
 .ov-cutoff b{color:#0f1b3d}
+.ov-base-status{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#8593a7;white-space:nowrap;cursor:default}
+.ov-base-status i{width:7px;height:7px;border-radius:50%;background:#3aa76d;flex:none}
+.ov-base-status.busy{color:#4a72d1}.ov-base-status.busy i{background:#4a72d1;animation:ovPulse 1.2s ease-in-out infinite}
+.ov-base-status.warn{color:#b7791f}.ov-base-status.warn i{background:#d69e2e}
+@keyframes ovPulse{0%,100%{opacity:1}50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.ov-base-status.busy i{animation:none}}
 .ov-margin-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#3d4866}
 .ov-margin-toggle[hidden]{display:none!important}
 .ov-margin-toggle input{width:14px!important;height:14px!important;min-height:0!important;margin:0!important;padding:0!important;accent-color:#14275c}
@@ -3145,6 +3151,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@6d7b6c70ba941cac47a7fdd9d95ed06fe2bf5d52/supervisao-web/gas/zoom-mapas-20261109/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@1d896a69d40bb8df6899b1ce69543923a32ed6d2/supervisao-web/gas/zoom-mapas-20261109/app.js"></script>
 </body>
 </html>
