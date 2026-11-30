@@ -2085,6 +2085,13 @@ function openAllTotals(filters){
   for(const o of filterOpenOrders({...filters,year:'Todos',month:'Todos'})){const v=Number(o.value)||0;total+=v;byRca.set(String(o.rca),(byRca.get(String(o.rca))||0)+v);}
   return {byRca,total};
 }
+// Mês (ou ano) que já virou no calendário: a previsão é o próprio faturado.
+function monthClosed(f){
+  const t=commercialToday(),ty=Number(t.slice(0,4)),tm=Number(t.slice(5,7));
+  const y=Number(f.year),m=f.month&&f.month!=='Todos'?Number(f.month):null;
+  if(!Number.isFinite(y))return false;
+  return y<ty||(m!=null&&y===ty&&m<tm);
+}
 function ordersPage(filters){
   const rows=filterOpenOrders(filters);
   const revenue=metrics(filterSales(filters)).revenue;
@@ -2570,7 +2577,9 @@ async function metasV2(f,ctx){
   const y=exYear(f)??ly;let m=exMonth(f),fallback=false;
   if(m===null){m=y===ly?lm:12;fallback=true;}
   const key=(yy,mm)=>yy+'-'+String(mm).padStart(2,'0'),monthKey=key(y,m);
-  const running=y===ly&&m===lm,cutDay=running?latest.getUTCDate():31;
+  // Mês que já virou no calendário fica encerrado, mesmo antes da primeira venda do mês novo.
+  const calNow=commercialToday().slice(0,7),live=(yy,mm)=>key(yy,mm)>=calNow;
+  const running=y===ly&&m===lm&&live(y,m),cutDay=running?latest.getUTCDate():31;
   const ref=running?new Date(Date.UTC(y,m-1,cutDay,23,59,59)):new Date(Date.UTC(y,m,0,23,59,59));
   let links=[];try{links=await loadPortfolioLinks();}catch{links=[];}
   const directory=portfolioDirectory(links),principal=c=>c==null?null:portfolioClientKey({client:c},directory);
@@ -2647,11 +2656,12 @@ async function metasV2(f,ctx){
   const lastMonth=y<ly?12:y===ly?lm:0;
   const goalMonths=[...metaYear.keys()].filter(mm=>mm<=lastMonth).sort((a,b)=>a-b);
   const monthRev=mm=>team.reduce((a,r)=>a+(yearRev.get(r.code+'|'+mm)||0),0);
-  const monthly=Array.from({length:12},(_,i)=>{const mm=i+1,meta=metaYear.get(mm)||null,rev=mm<=lastMonth?monthRev(mm):null;return {month:mm,revenue:rev,meta,attainment:meta&&rev!=null?rev/meta*100:null,running:y===ly&&mm===lm,future:mm>lastMonth};});
+  const monthly=Array.from({length:12},(_,i)=>{const mm=i+1,meta=metaYear.get(mm)||null,rev=mm<=lastMonth?monthRev(mm):null;return {month:mm,revenue:rev,meta,attainment:meta&&rev!=null?rev/meta*100:null,running:y===ly&&mm===lm&&live(y,mm),future:mm>lastMonth};});
   const accMeta=goalMonths.reduce((a,mm)=>a+metaYear.get(mm),0),accRev=goalMonths.reduce((a,mm)=>a+monthRev(mm),0);
   const curInAcc=goalMonths.includes(lm)&&y===ly,curRev=curInAcc?monthRev(lm):0,curFactor=curInAcc?(ctx.calendarCurrent?.factor??(m===lm?factor:null)):null;
-  const openNow=f.projOpen&&curInAcc?[...openBy.values()].reduce((a,b)=>a+b,0):0;
-  const accProj=curInAcc&&f.projOpen?accRev+openNow:curInAcc&&curFactor!=null?accRev-curRev+curRev*curFactor:null;
+  const curLive=curInAcc&&live(ly,lm);
+  const openNow=f.projOpen&&curLive?[...openBy.values()].reduce((a,b)=>a+b,0):0;
+  const accProj=curLive&&f.projOpen?accRev+openNow:curInAcc&&curFactor!=null?accRev-curRev+curRev*curFactor:null;
   const groupAcc=(keysOf,metaMap,revOf)=>keysOf.map(k=>{const meta=goalMonths.reduce((a,mm)=>a+(metaMap.get(k+'|'+mm)||0),0),rev=goalMonths.reduce((a,mm)=>a+revOf(k,mm),0);return {name:k,meta:meta||null,revenue:rev,attainment:meta?rev/meta*100:null,missing:meta?Math.max(0,meta-rev):null};});
   const supAcc=[...new Set(team.map(r=>r.supervisor||'Sem supervisor'))].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(name=>{const list=team.filter(r=>(r.supervisor||'Sem supervisor')===name);const meta=goalMonths.reduce((a,mm)=>a+list.reduce((b,r)=>b+(metaRcaYear.get(r.code+'|'+mm)||0),0),0),rev=goalMonths.reduce((a,mm)=>a+list.reduce((b,r)=>b+(yearRev.get(r.code+'|'+mm)||0),0),0);return {name,meta:meta||null,revenue:rev,attainment:meta?rev/meta*100:null,missing:meta?Math.max(0,meta-rev):null};});
   const depNames=[...new Set([...metaDepYear.keys(),...depYear.keys()].map(k=>k.split('|')[0]))];
@@ -3126,7 +3136,7 @@ onmessage=async(e)=>{
       else if(msg.page==='produtos')payload=produtos(f);
       else if(msg.page==='cidades')payload={city:await cidadesV2(f,msg.cityContext)};
       else if(msg.page==='metas')payload={goals:await metasV2(f,msg.metasContext)};
-      else if(msg.page==='pedidos'){payload=ordersPage(f);if(f.projOpen){const all=openAllTotals(f).total;payload.projected=payload.revenue+all;payload.projectedAttainment=payload.meta?payload.projected/payload.meta*100:null;payload.projMode='open';}}
+      else if(msg.page==='pedidos'){payload=ordersPage(f);if(monthClosed(f)){payload.projected=payload.revenue;payload.projectedAttainment=payload.meta?payload.revenue/payload.meta*100:null;payload.projMode='closed';}else if(f.projOpen){const all=openAllTotals(f).total;payload.projected=payload.revenue+all;payload.projectedAttainment=payload.meta?payload.projected/payload.meta*100:null;payload.projMode='open';}}
       else payload={};
       if(!msg.coverageContext){try{payload.extras=await pageExtras(msg.page,f);}catch(err){payload.extras={error:err?.message||String(err)};}}
       payload.bi=biComponents_(f,msg.biWidgets||[],msg.page==='carteira'?payload:null);
