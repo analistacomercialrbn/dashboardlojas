@@ -2709,7 +2709,14 @@ function exLatest(){return LATEST_DATE||new Date();}
 // Limite de dia para comparar períodos de forma justa quando o período atual ainda não terminou.
 function exDayLimit(f){
   const latest=exLatest(),y=exYear(f),m=exMonth(f);
-  if(y===latest.getUTCFullYear()&&(m===null||m===latest.getUTCMonth()+1))return {month:latest.getUTCMonth()+1,day:latest.getUTCDate()};
+  // Mês que já acabou no calendário compara inteiro contra inteiro, mesmo antes da primeira venda do mês novo.
+  const lk=latest.getUTCFullYear()+'-'+String(latest.getUTCMonth()+1).padStart(2,'0');
+  const ended=lk<commercialToday().slice(0,7);
+  if(y===latest.getUTCFullYear()&&(m===null||m===latest.getUTCMonth()+1)){
+    if(!ended)return {month:latest.getUTCMonth()+1,day:latest.getUTCDate()};
+    // Ano inteiro: compara até o fim do último mês com venda (não o ano anterior completo).
+    return m===null?{month:latest.getUTCMonth()+1,day:31}:null;
+  }
   return null;
 }
 function exCut(rows,limit){
