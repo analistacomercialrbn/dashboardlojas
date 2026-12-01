@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/8099c824e945617e9dcb2ac52da73206b5a51152/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/96729c89963141b7ba758bf77dc504a266b377fd/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -397,9 +397,57 @@ function portfolioClients_(user) {
     .map(([code,parent,name])=>[code,parent,name])};
 }
 
+// ── Segurança: limites, registro de ações e mensagens de erro ──
+// O registro guarda só quem fez, o quê e quando (sem dados de vendas), nas propriedades do script.
+const SECURITY = {maxPayload: 2000000, maxLogisticsPayload: 30000000, globalFailSlow: 40, globalFailBlock: 120, auditMax: 200};
+
+function auditLog_(by, action, detail) {
+  try {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(3000)) return;
+    try {
+      const list = rbnLoadState_('DASH_AUDIT') || [];
+      list.unshift({at: new Date().toISOString(), by: String(by || '').slice(0, 100), action: String(action || '').slice(0, 80), detail: String(detail || '').slice(0, 160)});
+      while (list.length > SECURITY.auditMax) list.pop();
+      rbnSaveState_('DASH_AUDIT', list);
+    } finally { lock.releaseLock(); }
+  } catch (err) { console.warn('Registro de ação não gravado.'); }
+}
+
+function auditList_(user) {
+  if (user.perfil !== 'ADMIN') throw new Error('Apenas administradores podem consultar o registro de ações.');
+  return {ok: true, rows: rbnLoadState_('DASH_AUDIT') || []};
+}
+
+// Depois de uma ação concluída, registra as que mudam acessos, configurações ou bases.
+function auditAfter_(user, action, payload) {
+  const who = user && user.login;
+  if (action === 'users' && payload.issueTemporaryPassword) auditLog_(who, 'Senha provisória gerada', 'para ' + String(payload.issueTemporaryPassword.login || ''));
+  else if (action === 'users' && payload.save) auditLog_(who, 'Usuário salvo', String(payload.save.login || '') + ' · ' + String(payload.save.perfil || '') + (payload.save.ativo === true ? ' · ativo' : ' · desativado'));
+  else if (action === 'biLayout' && ['publish', 'restore'].indexOf(payload.action) >= 0) auditLog_(who, payload.action === 'publish' ? 'Gráficos e páginas publicados' : 'Versão do BI restaurada', payload.action === 'restore' ? 'revisão ' + payload.version : '');
+  else if (action === 'refresh') auditLog_(who, 'Atualização das bases solicitada', '');
+  else if (action === 'ibgeRefresh') auditLog_(who, 'Dados do IBGE atualizados', '');
+  else if (action === 'createIndicatorGoalsTab') auditLog_(who, 'Aba de metas por indicador criada', '');
+  else if (action === 'coverage' && payload.force === true) auditLog_(who, 'Matriz de cobertura recalculada', '');
+}
+
+// Erros esperados (mensagens escritas para o usuário) passam como estão; erros internos viram uma mensagem simples
+// com um código. O detalhe fica no registro do Apps Script e só aparece na tela para o administrador.
+function publicErrorMessage_(err, ref, token) {
+  const msg = String(err && err.message ? err.message : err);
+  const internal = !(err && typeof err.message === 'string') || ['TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError'].indexOf(err.name) >= 0 ||
+    /Exception|https?:\/\/|[A-Za-z0-9_-]{25,}|Service invoked|Cannot read|is not a function|is not defined|undefined|\bnull\b/i.test(msg);
+  if (!internal) return msg;
+  let admin = false;
+  try { admin = sessionUser_(token)?.perfil === 'ADMIN'; } catch (e) {}
+  return 'Não foi possível concluir agora. Tente de novo; se continuar, avise o administrador (código ' + ref + ').' + (admin ? ' Detalhe: ' + msg.slice(0, 300) : '');
+}
+
 function dashboardApi(action, payload, token) {
   try {
     action = String(action || ''); payload = payload || {};
+    if (typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Pedido inválido.');
+    if (JSON.stringify(payload).length > (action === 'logistics' ? SECURITY.maxLogisticsPayload : SECURITY.maxPayload)) throw new Error('Pedido grande demais.');
     if (action === 'login') return loginDashboard_(payload);
     if (action === 'session') {
       const user = sessionUser_(token);
@@ -412,9 +460,26 @@ function dashboardApi(action, payload, token) {
       }
       return { ok: true };
     }
-    if (action === 'changeTemporaryPassword') return changeTemporaryDashboardPassword_(token, payload);
+    if (action === 'changeTemporaryPassword') {
+      const who = passwordChangeSession_(token)?.login;
+      const done = changeTemporaryDashboardPassword_(token, payload);
+      auditLog_(who, 'Senha trocada no primeiro acesso', '');
+      return done;
+    }
     const user = sessionUser_(token);
     if (!user) throw new Error('Sua sessão expirou. Entre novamente.');
+    const result = dashboardAction_(user, action, payload);
+    if (result && result.ok !== false) auditAfter_(user, action, payload);
+    return result;
+  } catch (err) {
+    const ref = Utilities.getUuid().slice(0, 8);
+    console.error('[' + ref + '] ' + (err && err.stack ? err.stack : err));
+    return { ok: false, message: publicErrorMessage_(err, ref, token) };
+  }
+}
+
+function dashboardAction_(user, action, payload) {
+    if(action==='auditLog')return auditList_(user);
     if(action==='logistics')return logisticsApi_(user,payload);
     if(action==='users')return manageUsers_(user,payload);
     if (action === 'activity') return recordDashboardActivity_(user, payload.module);
@@ -444,10 +509,6 @@ function dashboardApi(action, payload, token) {
       return refreshDataset_();
     }
     throw new Error('Ação inválida.');
-  } catch (err) {
-    console.error(err && err.stack ? err.stack : err);
-    return { ok: false, message: String(err && err.message ? err.message : err) };
-  }
 }
 
 // ── 05. Login e sessões ──
@@ -466,6 +527,13 @@ function loginDashboard_(payload) {
       status = 'limitado';
       throw new Error('Muitas tentativas. Aguarde alguns minutos e tente novamente.');
     }
+    // Trava geral: muitas senhas erradas no sistema todo deixam o login mais lento e, no extremo, pausam por alguns minutos.
+    const globalKey = 'DASH_LOGIN_FAIL_GLOBAL', globalFails = Number(cache.get(globalKey) || 0);
+    if (globalFails >= SECURITY.globalFailBlock) {
+      status = 'limitado';
+      throw new Error('Muitas tentativas de acesso no sistema. Aguarde alguns minutos e tente novamente.');
+    }
+    if (globalFails >= SECURITY.globalFailSlow) Utilities.sleep(2500);
     const record = loadUsers_()[login];
     const temporary = record?.temporaryPasswordExpiresAt != null;
     timing.mark('cadastro');
@@ -475,9 +543,17 @@ function loginDashboard_(payload) {
     if (!verified) {
       status = 'recusado';
       cache.put(throttleKey, String(attempts + 1), 600);
+      cache.put(globalKey, String(globalFails + 1), 600);
+      if (attempts + 1 === 8) auditLog_(login, 'Usuário bloqueado por 10 minutos', '8 senhas erradas seguidas');
+      if (globalFails + 1 === SECURITY.globalFailSlow) auditLog_('sistema', 'Muitas senhas erradas no sistema', 'login mais lento por 10 minutos');
+      if (globalFails + 1 === SECURITY.globalFailBlock) auditLog_('sistema', 'Login pausado no sistema', 'excesso de senhas erradas');
       throw new Error('Usuário ou senha inválidos.');
     }
     cache.remove(throttleKey);
+    if (String(record.senha_algo || '').toLowerCase() === 'sha256') {
+      try { if (upgradeLegacyPassword_(login, password)) auditLog_(login, 'Senha convertida para o formato forte', 'automático, no login'); }
+      catch (err) { console.warn('Senha no formato antigo não convertida.'); }
+    }
     const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
     if (temporary) {
       cache.put('DASH_PASSWORD_CHANGE_' + token, JSON.stringify({login, accessVersion:record.accessVersion}),
@@ -619,6 +695,22 @@ function changeTemporaryDashboardPassword_(token, payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// Senhas no formato antigo (sha256 sem sal) viram PBKDF2 no próximo login certo. Não muda a senha nem derruba sessões.
+function upgradeLegacyPassword_(login, password) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return false;
+  try {
+    const current = loadUsers_()[login];
+    if (!current || String(current.senha_algo || '').toLowerCase() !== 'sha256') return false;
+    const salt = Utilities.getUuid().replace(/-/g, '');
+    const hash = bytesHex_(Array.from(centralPasswordCrypto_.pbkdf2(Uint8Array.from(Utilities.newBlob(password).getBytes()), Uint8Array.from(hexBytes_(salt)), 100000, 32)));
+    const record = {...current};
+    setDashboardCredential_(record, {algorithm: 'pbkdf2_sha256', iterations: 100000, salt, hash});
+    saveDashboardUserRecord_(login, record);
+    return true;
+  } finally { lock.releaseLock(); }
 }
 
 function loadUsers_() {

@@ -114,6 +114,7 @@ async function bootstrap(){
 }
 
 function showLogin(changeRequired=false){
+  try{if(sessionStorage.getItem('dashboardIdleOut')){sessionStorage.removeItem('dashboardIdleOut');const n=$('#loginNotice');if(n)n.textContent='Você saiu automaticamente depois de 30 minutos sem uso. Entre novamente.';}}catch{}
   $('#loginView').classList.remove('hidden');
   $('#appView').classList.add('hidden');
   $('#loginForm').classList.toggle('hidden',changeRequired);
@@ -150,7 +151,13 @@ function startDashboardActivity() {
   document.addEventListener('visibilitychange', sendDashboardActivity);
 }
 
+// Saída automática: 30 minutos sem mexer no mouse, teclado ou tela encerram a sessão (o rascunho do BI é salvo antes).
+const IDLE_LIMIT_MS=30*60*1000;let idleLast=Date.now(),idleTimer=null,idleLeaving=false;
+function idleTouch(){idleLast=Date.now();}
+function startIdleWatch(){idleLast=Date.now();if(idleTimer)return;['pointerdown','pointermove','keydown','wheel','touchstart','scroll'].forEach(ev=>window.addEventListener(ev,idleTouch,{passive:true,capture:true}));idleTimer=setInterval(idleCheck,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleCheck();});}
+async function idleCheck(){if(idleLeaving||!state.user||!sessionStorage.getItem('dashboardSession')||Date.now()-idleLast<IDLE_LIMIT_MS)return;idleLeaving=true;try{if(typeof BI!=='undefined'&&BI.dirty)await biSaveDraft();}catch{}try{await api('/api/logout');}catch{sessionStorage.removeItem('dashboardSession');}try{sessionStorage.setItem('dashboardIdleOut','1');}catch{}location.reload();}
 async function enterApp(){
+ startIdleWatch();
  startDashboardActivity();
  if(logOverviewArea()&&logPageAllowed('overview')){
   $('#loginView').classList.add('hidden');
@@ -1139,7 +1146,7 @@ function ovApplyTeams(payload){
 let html2canvasPromise=null;
 function loadHtml2canvas(){
   if(window.html2canvas)return Promise.resolve(window.html2canvas);
-  html2canvasPromise||=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';s.onload=()=>resolve(window.html2canvas);s.onerror=()=>{html2canvasPromise=null;reject(new Error('Não foi possível carregar o gerador de imagem.'));};document.head.append(s);});
+  html2canvasPromise||=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';s.integrity='sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H';s.crossOrigin='anonymous';s.onload=()=>resolve(window.html2canvas);s.onerror=()=>{html2canvasPromise=null;reject(new Error('Não foi possível carregar o gerador de imagem.'));};document.head.append(s);});
   return html2canvasPromise;
 }
 // Corta o fundo vazio que sobra embaixo (as partes escondidas da foto encurtam a página).
@@ -1698,7 +1705,7 @@ function centralLeaflet() {
  if(window.L)return Promise.resolve();
  if(!centralLeafletPending)centralLeafletPending=new Promise((resolve,reject)=>{
   const script=document.createElement('script');
-  script.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  script.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';script.integrity='sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';
   script.crossOrigin='anonymous';
   script.onload=resolve;
   script.onerror=()=>{
@@ -2457,6 +2464,7 @@ async function renderUsers(){
   <p id="userActivityStatus" role="status">Carregando atividade…</p>
   <div class="table-wrap"><table><thead><tr><th>Nome / login</th><th>Perfil</th><th>Presença</th><th>Última área</th><th>Última atividade</th><th>Último login</th></tr></thead>
   <tbody id="userActivityRows"></tbody></table></div></section>
+ <section class="panel" id="auditPanel"><div class="panel-title-row"><div><h2>Registro de ações</h2><p>Quem fez o quê e quando: usuários, senhas, publicações do BI, atualizações das bases e bloqueios de login. Guarda as 200 mais recentes.</p></div><button type="button" class="secondary" id="auditRefresh">Atualizar</button></div><div class="table-wrap" style="max-height:320px;overflow:auto"><table><thead><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Detalhe</th></tr></thead><tbody id="auditRows"><tr><td colspan="4">Carregando…</td></tr></tbody></table></div></section>
  <div class="panel"><h2>Usuários da plataforma</h2><p>Somente administradores podem gerenciar acessos.</p><div style="overflow:auto"><table><thead><tr><th>Nome / login</th><th>Perfil</th><th>Área / acesso</th><th>Situação</th><th></th></tr></thead><tbody>${data.users.map(u=>`<tr><td>${esc(u.nome)}<br><small>${esc(u.login)}</small></td><td>${esc(roles[u.perfil]||u.perfil)}</td><td>${esc((u.areas||[]).map(a=>a==='commercial'?'Comercial':'Logística').join(' · '))}<br><small>${permissionKeys.filter(k=>u.permissions?.[k]?.view).map(k=>esc(permissionLabels[k]+(u.permissions[k].edit?' · edita':' · consulta'))).join('<br>')}</small></td><td>${u.ativo?'Ativo':'Inativo'}</td><td><button type="button" class="secondary" data-edit-user="${esc(u.login)}">Editar</button>${u.ativo&&u.login!==state.user.login?` <button type="button" class="secondary" data-issue-password="${esc(u.login)}">Gerar senha provisória</button>`:''}</td></tr>`).join('')}</tbody></table></div></div>
  <div class="panel" style="margin-top:16px"><h2 id="userFormTitle">Novo usuário</h2><form id="adminUserForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px">
  <label>Login<input name="login" required minlength="3" maxlength="100" autocomplete="off" style="width:100%;min-height:44px"></label>
@@ -2477,6 +2485,7 @@ async function renderUsers(){
  <p id="userSaveStatus" role="status" style="grid-column:1/-1"></p></form></div>`;
  applyPageLook('users',data);
  mountUserActivity(roles);
+ {const load=async()=>{const body=$('#auditRows');if(!body)return;try{const r=await api('/api/auditLog');body.innerHTML=(r.rows||[]).map(x=>`<tr><td>${esc(new Date(x.at).toLocaleString('pt-BR',{timeZone:'America/Fortaleza'}))}</td><td>${esc(x.by)}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td></tr>`).join('')||'<tr><td colspan="4">Nenhuma ação registrada ainda.</td></tr>';}catch(e){body.innerHTML=`<tr><td colspan="4">${esc(e.message)}</td></tr>`;}};$('#auditRefresh')?.addEventListener('click',load);load();}
  const form=$('#adminUserForm'),field=n=>form.elements.namedItem(n);
  $$('[data-issue-password]').forEach(button=>button.onclick=async ()=>{
    const login=button.dataset.issuePassword;
