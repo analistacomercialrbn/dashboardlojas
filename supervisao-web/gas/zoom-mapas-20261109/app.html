@@ -892,6 +892,26 @@ body.ov-page[data-module=commercial] #pageSubtitle{font-size:12.5px!important;co
 body.ov-page[data-module=commercial] .topbar-right{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .ov-top-tools{align-items:center;gap:12px;font-size:12px;color:#5b6785}
 .ov-cutoff b{color:#0f1b3d}
+/* Etapa 2: blocos que já existem nas páginas */
+.bi-native{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:stretch}
+.bi-native>*{min-width:0;margin:0!important;position:relative}
+.bi-native>[data-bi-key^="mt-two-"]{display:flex;flex-direction:column;gap:10px}
+.bi-native:not(.is-editing)>.bi-n-hidden{display:none!important}
+.bi-native.is-editing>.bi-n-block{outline:1px dashed #9cb6dc;outline-offset:3px}
+.bi-native.is-editing>.bi-n-hidden{opacity:.35;filter:grayscale(1)}
+.bi-native>.is-dragging{outline:2px solid #4a72d1!important;opacity:.8}
+.bi-n-drop-before{box-shadow:-6px 0 0 -1px #4a72d1}.bi-n-drop-after{box-shadow:6px 0 0 -1px #4a72d1}
+.bi-n-tools{position:absolute;top:-13px;left:12px;z-index:6;display:flex;align-items:center;gap:4px;background:#14275c;color:#fff;border-radius:8px;padding:3px 6px;font-size:11px;box-shadow:0 4px 14px rgba(15,27,61,.25);max-width:calc(100% - 24px);flex-wrap:wrap}
+.bi-n-tools b{font-weight:600;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:4px;color:#fff}
+.bi-n-tools button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:5px;min-width:22px;height:22px;padding:0 6px;cursor:pointer;font:600 11px/1 inherit}
+.bi-n-tools button:hover{background:rgba(255,255,255,.3)}
+.bi-n-tools select{font:600 11px/1 inherit;border:0;border-radius:5px;height:22px;padding:0 4px;color:#14275c}
+.bi-n-w{min-width:34px;text-align:center;color:#c9d3ef}
+.bi-n-grip{cursor:grab;font-size:14px;padding:0 2px;user-select:none;touch-action:none}
+.bi-n-resize{position:absolute;top:30%;right:-9px;width:8px;height:40%;min-height:30px;border-radius:6px;background:#4a72d1;cursor:ew-resize;z-index:6;touch-action:none}
+.bi-native.is-editing{padding-top:6px}
+@media (max-width:760px){.bi-native>*{grid-column:1/-1!important}.bi-n-resize{display:none}}
+
 /* Editor de BI (gráficos personalizados) */
 .bi-host{margin-top:18px}
 .bi-host.is-custom{margin-top:4px}
@@ -3237,6 +3257,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@9c228f50220a52e91198ea59d2d00d823f72a2c6/supervisao-web/gas/zoom-mapas-20261109/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@d953d863e7a3f32df9c23b6bdc6861898fa80e65/supervisao-web/gas/zoom-mapas-20261109/app.js"></script>
 </body>
 </html>

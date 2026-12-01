@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/b3980fa667b77715e7af674da84f171da2e8cdcf/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/8099c824e945617e9dcb2ac52da73206b5a51152/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -1956,6 +1956,9 @@ function biValidate_(input){
  if(o.dimension==='status'&&['open','openCount','blocked','pending','released'].indexOf(o.metric)<0)throw new Error('Posição disponível para pedidos em aberto.');
  if(native){o.nativeKey=text(w.nativeKey,160);if(!/^[a-zA-Z0-9_-]+$/.test(o.nativeKey))throw new Error('Componente original inválido.');o.original=w.original===true;}return o;});};
  out.widgets=widgets(input.widgets||[],false);out.overrides=widgets(input.overrides||[],true);
+ // Arrumação das páginas fixas: ordem, largura (1 a 12), oculto e tipo do gráfico. Não guarda dados.
+ const L=input.layouts||{};if(typeof L!=='object'||Array.isArray(L))throw new Error('Layout de página inválido.');out.layouts={};
+ Object.keys(L).forEach(pg=>{if(['overview','pedidos','carteira','produtos','cidades','metas'].indexOf(pg)<0)throw new Error('Layout de página inválido.');const bl=L[pg]&&L[pg].blocks;if(!Array.isArray(bl)||bl.length>40)throw new Error('Layout de página inválido.');const seen=new Set();out.layouts[pg]={blocks:bl.map(b=>{const key=text(b.key,60);if(!/^[a-z0-9_-]+$/.test(key)||seen.has(key))throw new Error('Bloco de página inválido.');seen.add(key);return {key,w:integer(b.w,1,12,'largura'),hidden:b.hidden===true,chart:choose(b.chart||'',['','line','area','column','bar','pie','doughnut'],'tipo de gráfico')};})};});
  if(new Set(out.widgets.map(w=>w.id)).size!==out.widgets.length)throw new Error('Componente duplicado.');
  if(JSON.stringify(out).length>40000)throw new Error('Layout excedeu o limite de tamanho.');return out;
 }
