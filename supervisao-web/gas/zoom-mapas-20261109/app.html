@@ -1578,9 +1578,10 @@ body.ov-exporting .cd-map .leaflet-control-container{display:none}.cd-owner-tabl
           <div class="filter-group grow"><label>Supervisor</label><div id="filterSupervisor" class="multi-select"></div></div>
           <div class="filter-group grow"><label>RCA</label><div id="filterRca" class="multi-select"></div></div>
           <div class="filter-group grow"><label>Departamento</label><div id="filterDepartment" class="multi-select"></div></div>
+          <div class="filter-group grow"><label>Fornecedor</label><div id="filterSupplier" class="multi-select"></div></div>
 
 
-          <div class="filter-advanced-hint"><span>⌁</span> As escolhas de equipe permitem selecionar mais de uma opção.</div>
+          <div class="filter-advanced-hint"><span>⌁</span> As escolhas de equipe permitem selecionar mais de uma opção. Fornecedor vale para as vendas faturadas; pedidos em aberto e metas não são separados por fornecedor.</div>
         </div>
       </div>
 
@@ -1953,8 +1954,10 @@ function filterSales(filters,{ignoreMonth=false, city=null}={}){
   const targetUfs=multi(filters.uf).map(value=>value.toUpperCase());
   const targetRegion=filters.region&&filters.region!=='Todos'?norm(filters.region):null;
   const targetCity=city?norm(city):(filters.city&&filters.city!=='Todos'?norm(filters.city):null);
+  const bySupplier=supplierFilter(filters);
   return SALES.filter(s=>{
     if(!allowed.has(s.rca)) return false;
+    if(bySupplier&&!bySupplier(s)) return false;
     if(targetYear!==null && s.year!==targetYear) return false;
     if(targetMonth!==null && s.month!==targetMonth) return false;
     if(departments.length && !departments.includes(String(s.department))) return false;
@@ -2013,6 +2016,7 @@ function openOrderSummary(rows,revenue,meta){
   };
 }
 function filterMetas(filters,{ignoreMonth=false}={}){
+  if(multi(filters.supplier).length)return [];
   const allowed=allowedRca(filters);
   const hasGeo=!!(multi(filters.uf).length||(filters.region&&filters.region!=='Todos')||(filters.city&&filters.city!=='Todos'));
   const allowedByGeo=hasGeo?new Set(filterSales(filters,{ignoreMonth}).map(s=>s.rca)):null;
@@ -2720,8 +2724,9 @@ async function metasV2(f,ctx){
   if(ctx.products){canMargin=!!ctx.products.canMargin;for(const r of ctx.products.rows||[]){const [rca,,dep,,,,value,profit,base]=r;if(!teamSet.has(rca)||!depOk(ctx.products.departments[dep]))continue;const g=marginBy.get(rca)||{profit:0,base:0};g.profit+=profit;g.base+=base;marginBy.set(rca,g);}}
   // Metas.
   const metaBy=new Map(),metaYear=new Map(),metaDepYear=new Map(),metaRcaYear=new Map(),metaOutside=[];
+  const noGoals=multi(f.supplier).length>0;
   for(const g of METAS){
-    if(g.year!==y||!depOk(g.department))continue;
+    if(noGoals||g.year!==y||!depOk(g.department))continue;
     const info=RCA_BY_CODE.get(g.rca);
     if(!info||info.active===false){if(!info||allowed.has(g.rca))metaOutside.push({rca:g.rca,name:info?.name||g.rcaName||('RCA '+g.rca),month:g.month,value:g.value});continue;}
     if(!teamSet.has(g.rca))continue;
@@ -3041,7 +3046,8 @@ async function produtosV2(f){
   // Filtros: supervisão/RCA pelo vendedor da venda; departamentos marcados (ou todos menos os de fora por padrão); região.
   const allowed=allowedRca(f),deps=new Set(multi(f.department)),depOut=multi(f.excludeDepartments).map(norm),geo=portfolioGeography(f);
   const depOk=d=>deps.size?deps.has(String(d)):!depOut.some(x=>norm(d).includes(x));
-  const keep=s=>allowed.has(s.rca)&&depOk(s.department)&&geo(s);
+  const bySupplier=supplierFilter(f);
+  const keep=s=>allowed.has(s.rca)&&depOk(s.department)&&geo(s)&&(!bySupplier||bySupplier(s));
   const want=new Set([monthKey,prevKey,lyKey,...back,...cross]);
   const byMonth=new Map([...want].map(k=>[k,[]]));
   const regionOf=new Map();
@@ -3062,7 +3068,7 @@ async function produtosV2(f){
     for(const r of server.rows){
       const [rca,product,dep,sup,city,uf,value,profit,base,discount,qty]=r,depName=server.departments[dep],cityName=server.cities[city];
       const loc={uf,city:cityName,region:regionOf.get(String(rca)+'|'+norm(cityName))||''};
-      if(!allowed.has(rca)||!depOk(depName)||!geo(loc))continue;
+      if(!allowed.has(rca)||!depOk(depName)||!geo(loc)||(bySupplier&&!multi(f.supplier).map(norm).includes(norm(server.suppliers[sup]||''))))continue;
       srows.push({rca,product,department:depName,supplier:server.suppliers[sup]||'',value,profit,base,discount,qty});
       if(server.suppliers[sup])supplierOf.set(String(product),server.suppliers[sup]);
     }
@@ -3215,8 +3221,12 @@ function biComponents_(filters,widgets,groupedPortfolio=null){
  }catch(e){return {id:w.id,rows:[],error:e.message};}});
 }
 
+// Catálogo produto → fornecedor (vem do Apps Script) para o filtro de fornecedor.
+let PRODUCT_SUPPLIER=new Map();
+function supplierFilter(filters){const want=multi(filters.supplier).map(norm);return want.length?s=>want.includes(norm(PRODUCT_SUPPLIER.get(String(s.product))||'')):null;}
 onmessage=async(e)=>{
   const msg=e.data||{};
+  if(msg.type==='suppliers'){PRODUCT_SUPPLIER=new Map((msg.catalog||[]).map(([p,s])=>[String(p),String(s)]));return;}
   if(msg.type==='serverResponse'){
     const pending=SERVER_REQUESTS.get(msg.requestId);if(!pending)return;
     SERVER_REQUESTS.delete(msg.requestId);
@@ -3257,6 +3267,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@22f0accc69605c57488cc22949c3863a50723d0a/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-WF+6Q5dKSR9vKpqbelG5gUCFkxWF+PUDkaa4zPICut2DRVnne3nG5KueDl0vI3m5" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@8c98bf8a14ce69ed3ef7fef5e1519406e6431930/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-aPIuT1OFNrZDUYy7dAcyXjMT+LMG1qc40oDHhlak3h1UnbqVDOf3wL/fqVufpak0" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
