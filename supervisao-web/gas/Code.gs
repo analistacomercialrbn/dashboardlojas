@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/9b46b0416108d42ccb4cb1e87789af08e1579f79/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/501916465dbe86a5d01540458b59d8fa267fadcc/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -488,6 +488,7 @@ function dashboardAction_(user, action, payload) {
     if(action==='portfolioClients')return portfolioClients_(user);
     if(action==='teamsView')return teamsView_(user,payload);
     if(action==='productsView')return productsView_(user,payload);
+    if(action==='orderConversion')return orderConversion_(user);
     if(action==='productSuppliers')return {ok:true,catalog:productsSuppliers_(SCRIPT_PROPS.getProperty('SNAPSHOT_UPDATED_AT')||'')};
     if(action==='ibgeHerd')return ibgeHerd_(user);
     if(action==='metasContext')return metasContext_(user,payload);
@@ -5504,6 +5505,64 @@ function productsMonth_(month,version,today) {
   }
   const result={rows:[...groups.values()],departments:deps.list,suppliers:sups.list,cities:cities.list};
   centralCacheWrite_(cache,key,JSON.stringify(result),21600);
+  return result;
+}
+
+// ===== Pedido → faturamento: quanto do que foi pedido em cada mês virou faturamento, e quando =====
+// Só lê as abas anuais da base de vendas (Posição, datas do pedido e do faturamento, valor). Não altera nada.
+// Guarda o resumo em cache por 6 horas, junto da versão da base.
+function orderConversion_(user) {
+  if (['ADMIN','DIRETOR','GERENTE'].indexOf(user.perfil) < 0) throw new Error('Histórico de conversão disponível para gerência e administração.');
+  const version = SCRIPT_PROPS.getProperty('SNAPSHOT_UPDATED_AT') || '', cache = CacheService.getScriptCache(), key = 'ORDER_CONVERSION_V1_' + digestHex_(version).slice(0, 24);
+  const saved = centralCacheRead_(cache, key); if (saved) return saved;
+  const today = centralToday_('America/Fortaleza'), current = today.slice(0, 7);
+  const monthIndex = k => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7)) - 1, monthKey = i => Math.floor(i / 12) + '-' + String(i % 12 + 1).padStart(2, '0');
+  const byOrder = new Map(), turn = new Map(), statuses = {};
+  const bucket = (map, k, fields) => { if (!map.has(k)) map.set(k, Object.fromEntries(fields.map(f => [f, 0]))); return map.get(k); };
+  const orderFields = ['ordered', 'same', 'next', 'later', 'open', 'cancelled'], turnFields = ['open', 'next', 'later', 'still', 'cancelled'];
+  const source = SpreadsheetApp.openById(CFG.salesSpreadsheetId), cur = monthIndex(current);
+  CFG.years.forEach(year => {
+    const sheet = source.getSheetByName(String(year)); if (!sheet) return;
+    const count = sheet.getLastRow() - 1, width = sheet.getLastColumn(); if (count < 1 || !width) return;
+    const ix = headerIndex_(sheet.getRange(1, 1, 1, width).getValues()[0]);
+    ['Posição', 'Data Pedido', 'Data Faturamento', 'Pedidos Enviados'].forEach(name => { if (ix[name] == null) throw new Error('A aba ' + year + ' não contém a coluna ' + name + '.'); });
+    const col = name => ix[name] == null ? null : sheet.getRange(2, ix[name] + 1, count, 1).getValues();
+    const st = col('Posição'), od = col('Data Pedido'), init = col('Data inicial do pedido'), bd = col('Data Faturamento'), val = col('Pedidos Enviados');
+    for (let i = 0; i < count; i++) {
+      const status = norm_(st[i][0]); if (!status || status === 'SUBSTITUIDO_NA_IMPORTACAO') continue;
+      const value = num_(val[i][0]); if (!value) continue;
+      const orderIso = dateIso_((init && init[i][0]) || od[i][0]); if (!orderIso) continue;
+      statuses[status] = (statuses[status] || 0) + 1;
+      const o = monthIndex(orderIso.slice(0, 7)); if (o > cur) continue;
+      const row = bucket(byOrder, monthKey(o), orderFields); row.ordered += value;
+      const billIso = status === 'FECHADO' ? dateIso_(bd[i][0]) : null;
+      if (billIso) {
+        const b = Math.max(o, monthIndex(billIso.slice(0, 7))), lag = b - o;
+        row[lag === 0 ? 'same' : lag === 1 ? 'next' : 'later'] += value;
+        // Ficou em carteira no fim de cada mês entre o pedido e o faturamento.
+        for (let m = o; m < b; m++) { const t = bucket(turn, monthKey(m), turnFields); t.open += value; t[b === m + 1 ? 'next' : 'later'] += value; }
+      } else if (FORM_OPEN_STATUSES.has(status)) {
+        row.open += value;
+        for (let m = o; m < cur; m++) { const t = bucket(turn, monthKey(m), turnFields); t.open += value; t.still += value; }
+      } else {
+        row.cancelled += value;
+        // A base não guarda a data do cancelamento: conta como carteira só na virada do mês do pedido.
+        if (o < cur) { const t = bucket(turn, monthKey(o), turnFields); t.open += value; t.cancelled += value; }
+      }
+    }
+  });
+  const months = [...byOrder].sort((a, b) => a[0].localeCompare(b[0])).map(([month, r]) => Object.assign({ month, running: month === current }, r));
+  const turns = [...turn].filter(([m]) => m < current).sort((a, b) => a[0].localeCompare(b[0])).map(([month, t]) => Object.assign({ month }, t, { rate: t.open ? t.next / t.open * 100 : null }));
+  const closed = months.filter(m => !m.running && m.ordered > 0), last6 = closed.slice(-6), lastTurns = turns.filter(t => t.open > 0).slice(-6);
+  const sum = (list, f) => list.reduce((s, x) => s + x[f], 0);
+  const summary = {
+    sameRate6: sum(last6, 'ordered') ? sum(last6, 'same') / sum(last6, 'ordered') * 100 : null,
+    cancelRate6: sum(last6, 'ordered') ? sum(last6, 'cancelled') / sum(last6, 'ordered') * 100 : null,
+    turnRate6: sum(lastTurns, 'open') ? sum(lastTurns, 'next') / sum(lastTurns, 'open') * 100 : null,
+    turnMonths: lastTurns.map(t => t.month)
+  };
+  const result = { ok: true, months, turns, summary, statuses, updatedAt: version, builtAt: new Date().toISOString() };
+  centralCacheWrite_(cache, key, JSON.stringify(result), 21600);
   return result;
 }
 
