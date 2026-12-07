@@ -2204,9 +2204,12 @@ function overview(filters){
   const departments=groupRevenue(rows,s=>s.department).map(x=>({...x,meta:metaRows.filter(m=>String(m.department)===String(x.key)).reduce((sum,m)=>sum+(Number(m.value)||0),0)})).sort((a,b)=>b.revenue-a.revenue);
   return {kpis:{...k,meta,attainment:meta?k.revenue/meta*100:null},pipeline,daily,updatedAt:SERVER_UPDATED_AT,monthly:monthSeries(yearRows),rca,departments,insights:compactInsights(filters,rows)};
 }
+// Projeção com pedidos em aberto: conta 95% do valor em carteira (nem todo pedido vira faturamento).
+// Para mudar a taxa, altere só este número.
+const PROJ_OPEN_RATE=0.95;
 function openAllTotals(filters){
   const byRca=new Map();let total=0;
-  for(const o of filterOpenOrders({...filters,year:'Todos',month:'Todos'})){const v=Number(o.value)||0;total+=v;byRca.set(String(o.rca),(byRca.get(String(o.rca))||0)+v);}
+  for(const o of filterOpenOrders({...filters,year:'Todos',month:'Todos'})){const v=(Number(o.value)||0)*PROJ_OPEN_RATE;total+=v;byRca.set(String(o.rca),(byRca.get(String(o.rca))||0)+v);}
   return {byRca,total};
 }
 // Mês (ou ano) que já virou no calendário: a previsão é o próprio faturado.

@@ -956,17 +956,17 @@ function teamsScopeText(model){
 // Números do processamento das bases (faturamento, meta, pedidos, clientes principais, departamentos)
 // + números da Visão equipes somados para a empresa (projeção por dias úteis, RCAs, equipes e supervisões).
 // ===== Chave geral: projeção com pedidos em aberto =====
-// Desligada: projeção pelo ritmo de dias úteis. Ligada: faturado no mês + todos os pedidos em aberto hoje
+// Desligada: projeção pelo ritmo de dias úteis. Ligada: faturado no mês + 95% de todos os pedidos em aberto hoje
 // (pendentes, liberados e bloqueados, inclusive de meses anteriores), com os filtros da página. Só no mês em andamento.
 const PROJ={open:false,pending:new Map(),seq:0};
 try{PROJ.open=localStorage.getItem('projComAbertos')==='1';}catch{}
-function projLabel(){return PROJ.open?'faturado + pedidos em aberto':'pelo ritmo de dias úteis';}
+function projLabel(){return PROJ.open?'faturado + 95% dos pedidos em aberto':'pelo ritmo de dias úteis';}
 function projOpenByRca(filters){
   if(!state.worker)return Promise.resolve({byRca:new Map(),total:0});
   const requestId=++PROJ.seq;
   return new Promise(resolve=>{PROJ.pending.set(requestId,resolve);state.worker.postMessage({type:'openTotals',requestId,filters});setTimeout(()=>{if(PROJ.pending.has(requestId)){PROJ.pending.delete(requestId);resolve({byRca:new Map(),total:0});}},15000);});
 }
-// Ajusta o resultado da Visão equipes: projeção de cada RCA = faturado + pedidos em aberto do RCA.
+// Ajusta o resultado da Visão equipes: projeção de cada RCA = faturado + 95% dos pedidos em aberto do RCA.
 async function projAdjustTeams(payload,filters){
   const cal=payload?.calendar;
   if(!PROJ.open||!cal||cal.closed||cal.future)return payload;
@@ -998,7 +998,7 @@ function ovMonthReady(){return /^20\d{2}$/.test(String(state.filters.year))&&/^(
 // Ferramentas do topo (só aparecem na Visão Geral): data de corte, margem e imagem.
 function ovEnsureTopTools(){
   const right=$('.topbar-right');if(!right||$('#ovTopTools'))return;
-  right.insertAdjacentHTML('afterbegin',`<div id="ovTopTools" class="ov-only ov-top-tools"><span id="ovBaseStatus" class="ov-base-status ov-noprint"></span><span id="ovCutoff" class="ov-cutoff">Corte dos dados: <b>—</b></span><label id="ovMarginToggle" class="ov-margin-toggle ov-noprint" hidden><input type="checkbox" id="companyShowMargin"> Mostrar margem</label><label id="projOpenToggle" class="ov-margin-toggle proj-open-toggle ov-noprint" title="Ligada: projeção = faturado no mês + todos os pedidos em aberto (inclusive bloqueados). Desligada: ritmo de dias úteis."><input type="checkbox" id="projOpenBox"> Projeção com pedidos em aberto</label></div>`);
+  right.insertAdjacentHTML('afterbegin',`<div id="ovTopTools" class="ov-only ov-top-tools"><span id="ovBaseStatus" class="ov-base-status ov-noprint"></span><span id="ovCutoff" class="ov-cutoff">Corte dos dados: <b>—</b></span><label id="ovMarginToggle" class="ov-margin-toggle ov-noprint" hidden><input type="checkbox" id="companyShowMargin"> Mostrar margem</label><label id="projOpenToggle" class="ov-margin-toggle proj-open-toggle ov-noprint" title="Ligada: projeção = faturado no mês + 95% de todos os pedidos em aberto (inclusive bloqueados), pela conversão histórica da carteira. Desligada: ritmo de dias úteis."><input type="checkbox" id="projOpenBox"> Projeção com pedidos em aberto</label></div>`);
   right.insertAdjacentHTML('beforeend',`<button type="button" class="btn ov-only ov-noprint" id="ovCopy">Copiar imagem</button><button type="button" class="btn primary ov-only ov-noprint" id="ovDownload">Baixar imagem</button>`);
   renderBaseBadge();
   $('#ovCopy').onclick=()=>ovExport('copy');$('#ovDownload').onclick=()=>ovExport('download');
@@ -1799,7 +1799,7 @@ function renderOrders(p){
       <div><p class="ov-k">Carteira total</p><p class="pd-hv-lg">${money(total,true)}</p><p class="ov-hs">${money(total)} · todas as posições, inclusive bloqueados</p></div>
       <div><p class="ov-k">Pedidos em aberto</p><p class="ov-hv">${integer(count)}</p><p class="ov-hs">${integer(byStatus.get('BLOQUEADO')?.count||0)} bloqueados</p></div>
       <div><p class="ov-k">Sobre o faturado</p><p class="ov-hv">${pct(p.shareRevenue)}</p><p class="ov-hs">carteira ÷ faturado no período</p></div>
-      <div><p class="ov-k">${p.projMode==='closed'?'Mês encerrado · faturado final':p.projMode==='open'?'Faturado + pedidos em aberto':'Faturado + carteira liberável'}</p><p class="ov-hv">${money(p.projected,true)}</p><p class="ov-hs">${pct(p.projectedAttainment)} da meta · ${p.projMode==='closed'?'o mês já virou, então os pedidos em aberto não entram mais na conta':p.projMode==='open'?'o que já foi faturado no mês mais todos os pedidos em aberto (inclusive bloqueados e de meses anteriores)':'o que já foi faturado no mês mais os pedidos liberados e pendentes'}${p.projMode==='closed'?'':'; não é garantia de faturamento'}</p></div>
+      <div><p class="ov-k">${p.projMode==='closed'?'Mês encerrado · faturado final':p.projMode==='open'?'Faturado + 95% dos pedidos em aberto':'Faturado + carteira liberável'}</p><p class="ov-hv">${money(p.projected,true)}</p><p class="ov-hs">${pct(p.projectedAttainment)} da meta · ${p.projMode==='closed'?'o mês já virou, então os pedidos em aberto não entram mais na conta':p.projMode==='open'?'o que já foi faturado no mês mais 95% de todos os pedidos em aberto (inclusive bloqueados e de meses anteriores)':'o que já foi faturado no mês mais os pedidos liberados e pendentes'}${p.projMode==='closed'?'':'; não é garantia de faturamento'}</p></div>
     </div>
     <p class="ov-hs pd-hero-note">${p.projMode==='closed'?'Os pedidos que continuam em aberto aparecem abaixo e contam para o mês atual.':p.projMode==='open'?'Com a chave “Projeção com pedidos em aberto” ligada, as outras páginas usam esta mesma regra.':'Diferente da projeção oficial da Visão Geral, que usa o ritmo de faturamento por dias úteis.'}</p>
   </section>
@@ -1959,7 +1959,7 @@ function renderMetas(p){
   ${MT.error?`<p class="mp-warn">${esc(MT.error)}</p>`:''}${MT.pending?'<p class="ov-s mt-loading">Carregando dias úteis, metas dos indicadores e margem do Apps Script… os números aparecem aqui assim que chegarem.</p>':''}
   <section class="ov-hero mt-hero" aria-label="Metas do mês">
     <div class="mt-hero-grid">${MT_IND.map(heroBlock).join('')}</div>
-    <p class="ov-hs mt-hero-note">${integer(c.count)} RCAs ativos · sem Cecé${normalizeMulti(state.filters.supervisor).length?'':' · sem Balcão Rebanho'} · cores: verde ≥ 100%, amarelo 90% a 99,9%, vermelho &lt; 90%${g.running?' (no mês em andamento, o faturamento é colorido pela projeção: '+(g.projOpen?'faturado + pedidos em aberto':'ritmo de dias úteis')+')':''}.</p>
+    <p class="ov-hs mt-hero-note">${integer(c.count)} RCAs ativos · sem Cecé${normalizeMulti(state.filters.supervisor).length?'':' · sem Balcão Rebanho'} · cores: verde ≥ 100%, amarelo 90% a 99,9%, vermelho &lt; 90%${g.running?' (no mês em andamento, o faturamento é colorido pela projeção: '+(g.projOpen?'faturado + 95% dos pedidos em aberto':'ritmo de dias úteis')+')':''}.</p>
   </section>
   <section class="ov-card mt-panel"><div class="ov-head"><p class="ov-k">Painel por RCA · ${esc(mName)}</p><p class="ov-s">clique no título da coluna para ordenar · com meta, mostra o % atingido; sem meta, só o realizado</p></div><div class="ov-table-wrap" id="mtTable"></div></section>
   <section class="ov-card mt-acc"><div class="ov-head"><p class="ov-k">Acumulado ${esc(String(g.year))} · só meses com meta</p><p class="ov-s">${period?esc(period)+(acc.includesRunning?' (mês atual até hoje)':''):'nenhum mês com meta cadastrada'}</p></div>
