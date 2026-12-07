@@ -1291,6 +1291,11 @@ body.pd-page[data-module=commercial] #ovCopy,body.pd-page[data-module=commercial
 .pd-days.is-yellow{background:#faf0d4;color:#8a6510}.pd-days.is-red{background:#fae6e5;color:#a23c39}
 .pd-conv{display:flex;flex-direction:column;gap:8px}
 .pd-hist{display:flex;flex-direction:column;gap:12px}
+.pd-hist-open{border:1px solid #c9d6ee;background:#eef3fc;color:#14275c;border-radius:999px;padding:5px 12px;font:600 12px/1 Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.pd-hist-open:hover{background:#dfe8f8}
+.pd-hist-dialog{border:0;border-radius:16px;padding:22px 24px;width:min(1180px,94vw);max-height:88vh;overflow:auto;box-shadow:0 24px 70px rgba(15,27,61,.35);color:#0f1b3d;font-family:Inter,system-ui,sans-serif}
+.pd-hist-dialog::backdrop{background:rgba(15,27,61,.4)}
+.pd-hist-close{position:sticky;top:0;float:right;border:0;background:#f3f6fc;border-radius:8px;width:32px;height:32px;cursor:pointer;font-size:14px;z-index:2}
 .pd-hist-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .pd-hist-tiles>div{display:flex;flex-direction:column;gap:2px;border-left:1px solid #e2e7f0;padding-left:14px}
 .pd-hist-tiles b{font-size:24px;font-weight:800;color:#0f1b3d;font-variant-numeric:tabular-nums}
