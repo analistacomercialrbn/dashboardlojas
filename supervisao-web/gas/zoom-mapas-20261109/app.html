@@ -2220,6 +2220,13 @@ function overview(filters){
 // Projeção com pedidos em aberto: conta 95% do valor em carteira (nem todo pedido vira faturamento).
 // Para mudar a taxa, altere só este número.
 const PROJ_OPEN_RATE=0.95;
+// Calendário de dias úteis do mês (segunda a sexta, sem feriados nacionais), igual ao do Apps Script.
+function workHolidays(year){const fixed=['01-01','04-21','05-01','09-07','10-12','11-02','11-15','12-25'];const a=year%19,b=Math.floor(year/100),c=year%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),month=Math.floor((h+l-7*m+114)/31),day=(h+l-7*m+114)%31+1;return new Set(fixed.concat(new Date(Date.UTC(year,month-1,day-2)).toISOString().slice(5,10)));}
+function workCalendar(y,m,cutDay){const hol=workHolidays(y),last=new Date(Date.UTC(y,m,0)).getUTCDate();let total=0,elapsed=0;for(let d=1;d<=last;d++){const wd=new Date(Date.UTC(y,m-1,d)).getUTCDay(),md=String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');if(wd===0||wd===6||hol.has(md))continue;total++;if(d<=cutDay)elapsed++;}return {total,elapsed,factor:elapsed?total/elapsed:null};}
+// Mês em andamento (o da última venda): dias úteis passados até o corte dos dados.
+function runningCalendar(y,m){const lat=exLatest();return y===lat.getUTCFullYear()&&m===lat.getUTCMonth()+1?workCalendar(y,m,lat.getUTCDate()):null;}
+// Projeção do painel: faturado pelo ritmo de dias úteis + 95% dos pedidos em aberto (o em aberto entra somado).
+function projPace(revenue,open,cal){return (cal&&cal.factor!=null?revenue*cal.factor:revenue)+(Number(open)||0);}
 function openAllTotals(filters){
   const byRca=new Map();let total=0;
   for(const o of filterOpenOrders({...filters,year:'Todos',month:'Todos'})){const v=(Number(o.value)||0)*PROJ_OPEN_RATE;total+=v;byRca.set(String(o.rca),(byRca.get(String(o.rca))||0)+v);}
@@ -2892,9 +2899,9 @@ async function exOverview(f){
     if(y===latest.getUTCFullYear()){
       // Estimativa simples do mês em andamento: ritmo por dias de segunda a sexta (sem feriados).
       const yy=latest.getUTCFullYear(),mm=latest.getUTCMonth(),last=new Date(Date.UTC(yy,mm+1,0)).getUTCDate();
-      let total=0,elapsed=0;for(let d=1;d<=last;d++){const wd=new Date(Date.UTC(yy,mm,d)).getUTCDay();if(wd===0||wd===6)continue;total++;if(d<=latest.getUTCDate())elapsed++;}
-      const monthRev=exSum(filterSales({...f,month:String(mm+1)}));
-      if(elapsed&&elapsed<total)projection={month:mm+1,revenue:monthRev,projected:monthRev*total/elapsed};
+      const cal=workCalendar(yy,mm+1,latest.getUTCDate()),total=cal.total,elapsed=cal.elapsed;void last;
+      const monthRev=exSum(filterSales({...f,month:String(mm+1)})),open=f.projOpen&&!monthClosed({year:String(yy),month:String(mm+1)})?openAllTotals(f).total:0;
+      if(elapsed&&elapsed<total)projection={month:mm+1,revenue:monthRev,open,projected:projPace(monthRev,open,cal)};
     }
   }
   return {comparisons,monthlyPrev,projection,clients,latest:exLatest().toISOString()};
@@ -3221,6 +3228,8 @@ async function pageExtras(page,f){
   return null;
 }
 
+// Projeção no editor de BI: 95% de todos os pedidos em aberto (qualquer data) do grupo; por mês/ano, tudo vai para o mês em andamento.
+function biOpenShare(f,dim,key){const all=filterOpenOrders({...f,year:'Todos',month:'Todos'});let v=0;for(const o of all){let k;if(dim==='none'||dim==='month'||dim==='year')k=key;else if(dim==='rca')k=String(o.rca);else if(dim==='city')k=String(o.city||'Sem cidade')+'|'+String(o.uf||'');else if(dim==='client')k=String(o.client);else if(dim==='product')k=null;else k=String(o[dim]||'Sem informação');if(k===key)v+=Number(o.value)||0;}return v*PROJ_OPEN_RATE;}
 function biComponents_(filters,widgets,groupedPortfolio=null){
  const sales=filterSales(filters),open=filterOpenOrders(filters),goals=filterMetas(filters),cache=new Map();let portfolio;
  const key=(row,dim)=>{if(dim==='none')return {key:'total',label:'Total'};if(dim==='month'){const k=row.monthKey||String(row.date?.getUTCFullYear()||row.year)+'-'+String(row.date?.getUTCMonth()+1||row.month).padStart(2,'0');return {key:k,label:k.slice(5,7)+'/'+k.slice(0,4)};}if(dim==='year'){const k=String(row.year||row.date?.getUTCFullYear());return {key:k,label:k};}if(dim==='rca'){return {key:String(row.rca),label:RCA_BY_CODE.get(row.rca)?.name||row.rcaName||String(row.rca)};}if(dim==='city')return {key:String(row.city||'Sem cidade')+'|'+String(row.uf||''),label:String(row.city||'Sem cidade')+' · '+String(row.uf||''),city:row.city,uf:row.uf};if(dim==='product')return {key:String(row.product),label:row.productName||String(row.product)};if(dim==='client')return {key:String(row.client),label:CLIENTS.get(row.client)?.name||String(row.client)};return {key:String(row[dim]||'Sem informação'),label:String(row[dim]||'Sem informação')};};
@@ -3235,7 +3244,7 @@ function biComponents_(filters,widgets,groupedPortfolio=null){
  }
  const sm=groups(ss,dim),om=groups(oo,dim),gm=groups(gg,dim),keys=new Set(metric==='goal'?[...gm.keys()]:['open','openCount','blocked','pending','released'].includes(metric)?[...om.keys()]:['projection','attainment'].includes(metric)?[...sm.keys(),...om.keys(),...gm.keys()]:[...sm.keys()]);if(dim==='none')keys.add('total');
  const out=[...keys].map(k=>{const s=sm.get(k),o=om.get(k),g=gm.get(k),sr=s?.rows||[],or=o?.rows||[],gr=g?.rows||[],m=metrics(sr),goal=gr.reduce((a,r)=>a+Number(r.value||0),0),os=openOrderSummary(or,m.revenue,goal);let value;
- switch(metric){case'revenue':value=m.revenue;break;case'orders':value=m.orders;break;case'clients':value=m.clients;break;case'products':value=m.products;break;case'ticket':value=m.ticket;break;case'mix':value=m.mix;break;case'goal':value=goal;break;case'attainment':value=goal?m.revenue/goal*100:null;break;case'open':value=os.totalOpenValue;break;case'openCount':value=os.totalOpenCount;break;case'blocked':value=os.blockedValue;break;case'pending':value=or.filter(x=>x.status==='PENDENTE').reduce((a,x)=>a+Number(x.value||0),0);break;case'released':value=or.filter(x=>x.status==='LIBERADO').reduce((a,x)=>a+Number(x.value||0),0);break;case'projection':value=os.projected;break;default:value=null;}
+ switch(metric){case'revenue':value=m.revenue;break;case'orders':value=m.orders;break;case'clients':value=m.clients;break;case'products':value=m.products;break;case'ticket':value=m.ticket;break;case'mix':value=m.mix;break;case'goal':value=goal;break;case'attainment':value=goal?m.revenue/goal*100:null;break;case'open':value=os.totalOpenValue;break;case'openCount':value=os.totalOpenCount;break;case'blocked':value=os.blockedValue;break;case'pending':value=or.filter(x=>x.status==='PENDENTE').reduce((a,x)=>a+Number(x.value||0),0);break;case'released':value=or.filter(x=>x.status==='LIBERADO').reduce((a,x)=>a+Number(x.value||0),0);break;case'projection':{const mk=(k&&/^\d{4}-\d{2}$/.test(k))?k:(f.year!=='Todos'&&f.month!=='Todos'?f.year+'-'+String(f.month).padStart(2,'0'):null);const cal=mk?runningCalendar(Number(mk.slice(0,4)),Number(mk.slice(5,7))):null;const openPart=f.projOpen&&cal?biOpenShare(f,dim,k):0;value=cal?projPace(m.revenue,openPart,cal):m.revenue;break;}default:value=null;}
  return {...(s||o||g||{key:k,label:'Total'}),rows:undefined,value};});cache.set(signature,out);return out;
  };
  return widgets.slice(0,100).map(w=>{try{
@@ -3291,7 +3300,7 @@ onmessage=async(e)=>{
       else if(msg.page==='produtos')payload=produtos(f);
       else if(msg.page==='cidades')payload={city:await cidadesV2(f,msg.cityContext)};
       else if(msg.page==='metas')payload={goals:await metasV2(f,msg.metasContext)};
-      else if(msg.page==='pedidos'){payload=ordersPage(f);if(monthClosed(f)){payload.projected=payload.revenue;payload.projectedAttainment=payload.meta?payload.revenue/payload.meta*100:null;payload.projMode='closed';}else if(f.projOpen){const all=openAllTotals(f).total;payload.projected=payload.revenue+all;payload.projectedAttainment=payload.meta?payload.projected/payload.meta*100:null;payload.projMode='open';}}
+      else if(msg.page==='pedidos'){payload=ordersPage(f);if(monthClosed(f)){payload.projected=payload.revenue;payload.projectedAttainment=payload.meta?payload.revenue/payload.meta*100:null;payload.projMode='closed';}else{const cal=runningCalendar(Number(f.year),Number(f.month)),all=f.projOpen?openAllTotals(f).total:0;payload.direct=f.projOpen?payload.revenue+all:payload.projected;payload.projected=projPace(payload.revenue,all,cal);payload.projectedAttainment=payload.meta?payload.projected/payload.meta*100:null;payload.projMode=f.projOpen?'open':'pace';payload.paceDays=cal?{total:cal.total,elapsed:cal.elapsed}:null;}}
       else payload={};
       if(!msg.coverageContext){try{payload.extras=await pageExtras(msg.page,f);}catch(err){payload.extras={error:err?.message||String(err)};}}
       payload.bi=biComponents_(f,msg.biWidgets||[],msg.page==='carteira'?payload:null);
