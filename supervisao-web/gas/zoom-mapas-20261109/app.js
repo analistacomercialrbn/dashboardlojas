@@ -958,8 +958,9 @@ function teamsScopeText(model){
 // ===== Chave geral: projeção com pedidos em aberto =====
 // Desligada: projeção pelo ritmo de dias úteis. Ligada: faturado no mês + 95% de todos os pedidos em aberto hoje
 // (pendentes, liberados e bloqueados, inclusive de meses anteriores), com os filtros da página. Só no mês em andamento.
-const PROJ={open:false,pending:new Map(),seq:0};
-try{PROJ.open=localStorage.getItem('projComAbertos')==='1';}catch{}
+const PROJ={open:true,pending:new Map(),seq:0};
+// Sempre abre com a projeção com pedidos em aberto ligada; desligar vale só até fechar ou recarregar o painel.
+try{localStorage.removeItem('projComAbertos');}catch{}
 function projLabel(){return PROJ.open?'faturado + 95% dos pedidos em aberto':'pelo ritmo de dias úteis';}
 function projOpenByRca(filters){
   if(!state.worker)return Promise.resolve({byRca:new Map(),total:0});
@@ -1003,7 +1004,7 @@ function ovEnsureTopTools(){
   renderBaseBadge();
   $('#ovCopy').onclick=()=>ovExport('copy');$('#ovDownload').onclick=()=>ovExport('download');
   $('#projOpenBox').checked=PROJ.open;
-  $('#projOpenBox').onchange=e=>{PROJ.open=e.target.checked;try{localStorage.setItem('projComAbertos',PROJ.open?'1':'0');}catch{}COMPANY.payload=null;TEAMS.payload=null;queryPage();};
+  $('#projOpenBox').onchange=e=>{PROJ.open=e.target.checked;COMPANY.payload=null;TEAMS.payload=null;queryPage();};
   $('#companyShowMargin').onchange=e=>{COMPANY.showMargin=e.target.checked;try{localStorage.setItem('companyShowMargin',e.target.checked?'1':'0');}catch{}if(OV.p)renderOverview(OV.p);};
 }
 
