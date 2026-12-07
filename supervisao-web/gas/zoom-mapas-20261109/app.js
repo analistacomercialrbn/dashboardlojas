@@ -1747,10 +1747,17 @@ function pdMore(id,shown,total,step,label){return shown<total?`<button type="but
 
 // Pedido → faturamento (histórico): vem pronto do Apps Script; só gerência e administração.
 const PD_CONV={data:null,loading:null,error:''};
+// Abre o histórico numa janela por cima da página (fecha no ✕, no Esc ou clicando fora).
+function pdOpenConversion(){
+  let d=$('#pdHistDialog');
+  if(!d){d=document.createElement('dialog');d.id='pdHistDialog';d.className='pd-hist-dialog';d.innerHTML='<button type="button" class="pd-hist-close" aria-label="Fechar">✕</button><section class="pd-hist" id="pdHist"></section>';document.body.append(d);
+    d.querySelector('.pd-hist-close').onclick=()=>d.close();d.addEventListener('click',e=>{if(e.target===d)d.close();});}
+  d.showModal();pdLoadConversion();
+}
 function pdLoadConversion(){
   if(!['ADMIN','DIRETOR','GERENTE'].includes(state.user?.perfil))return;
   if(PD_CONV.data){requestAnimationFrame(pdRenderConversion);return;}
-  if(!PD_CONV.loading)PD_CONV.loading=api('/api/orderConversion').then(r=>{PD_CONV.data=r;PD_CONV.error='';}).catch(e=>{PD_CONV.error=e.message||String(e);}).finally(()=>{PD_CONV.loading=null;if(state.page==='pedidos')pdRenderConversion();});
+  if(!PD_CONV.loading)PD_CONV.loading=api('/api/orderConversion').then(r=>{PD_CONV.data=r;PD_CONV.error='';}).catch(e=>{PD_CONV.error=e.message||String(e);}).finally(()=>{PD_CONV.loading=null;pdRenderConversion();});
   requestAnimationFrame(pdRenderConversion);
 }
 function pdRenderConversion(){
@@ -1771,7 +1778,7 @@ function pdRenderConversion(){
   <p class="ov-s">Mês do pedido pela data inicial do pedido. "Virada → seguinte": do que estava em aberto no último dia do mês (inclusive pedidos antigos), quanto foi faturado no mês seguinte. A base não guarda a data do cancelamento; pedidos cancelados contam como carteira só na virada do mês em que foram feitos. Não inclui pedidos substituídos na importação.</p>`;
 }
 function renderOrders(p){
-  state.orderPayload=p;ovEnsureTopTools();pdLoadConversion();
+  state.orderPayload=p;ovEnsureTopTools();
   const label=$('#activeMenuLabel');if(label)label.textContent='Pedidos & Previsão';
   const ex=p.extras||{},rows=p.orders||[],byStatus=new Map((p.byStatus||[]).map(x=>[x.status,x]));
   const cut=$('#ovCutoff');if(cut)cut.innerHTML='Atualização: <b>'+esc(ex.updatedAt?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ex.updatedAt)):ovDate(ex.latest))+'</b>';
@@ -1807,8 +1814,7 @@ function renderOrders(p){
     </section>
   </div>
   <section class="ov-card pd-chase" id="pdChase"></section>
-  <section class="ov-card pd-conv"><p class="ov-k">Pedido × faturamento</p>${conv?`<div class="pd-conv-row"><div><span class="ov-s">Pedidos lançados no período</span><b>${orderCount(conv.orders)}</b><small>${money(conv.entered,true)}</small></div><div><span class="ov-s">Já faturados</span><b>${orderCount(conv.billedOrders)}</b><small>${money(conv.billed,true)}</small></div><div><span class="ov-s">Conversão</span><b class="${conv.rate>=80?'g':conv.rate>=50?'y':'r'}">${pct(conv.rate)}</b><small>do valor pedido já virou nota</small></div></div><p class="ov-s pd-note">"Já faturados" conta só os pedidos lançados neste período que viraram nota; por isso é menor que o faturado total do mês, que inclui pedidos lançados antes.</p>`:'<p class="ov-s">Disponível quando há entradas diárias de pedidos no período (dois meses mais recentes).</p>'}</section>
-  ${['ADMIN','DIRETOR','GERENTE'].includes(state.user?.perfil)?'<section class="ov-card pd-hist" id="pdHist"></section>':''}
+  <section class="ov-card pd-conv"><div class="ov-head"><p class="ov-k">Pedido × faturamento</p>${['ADMIN','DIRETOR','GERENTE'].includes(state.user?.perfil)?'<button type="button" class="pd-hist-open ov-noprint" onclick="pdOpenConversion()" title="Abre o histórico de quanto de cada mês virou faturamento e quando">▤ Histórico mês a mês</button>':''}</div>${conv?`<div class="pd-conv-row"><div><span class="ov-s">Pedidos lançados no período</span><b>${orderCount(conv.orders)}</b><small>${money(conv.entered,true)}</small></div><div><span class="ov-s">Já faturados</span><b>${orderCount(conv.billedOrders)}</b><small>${money(conv.billed,true)}</small></div><div><span class="ov-s">Conversão</span><b class="${conv.rate>=80?'g':conv.rate>=50?'y':'r'}">${pct(conv.rate)}</b><small>do valor pedido já virou nota</small></div></div><p class="ov-s pd-note">"Já faturados" conta só os pedidos lançados neste período que viraram nota; por isso é menor que o faturado total do mês, que inclui pedidos lançados antes.</p>`:'<p class="ov-s">Disponível quando há entradas diárias de pedidos no período (dois meses mais recentes).</p>'}</section>
   <section class="ov-card pd-sups"><div class="ov-head"><p class="ov-k">Pedidos em aberto por supervisão</p><p class="ov-s">valor parado em carteira por posição</p></div>
     <div class="ov-table-wrap"><table class="ov-table pd-table"><thead><tr><th data-sort-ready="1">Supervisão</th><th data-sort-ready="1">Pedidos</th><th data-sort-ready="1">Em aberto</th><th data-sort-ready="1">Liberado</th><th data-sort-ready="1">Pendente</th><th data-sort-ready="1">Bloqueado</th><th data-sort-ready="1">% bloqueado</th></tr></thead><tbody>${(ex.bySupervisor||[]).map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${integer(s.orders)}</td><td><b>${money(s.value,true)}</b></td><td>${money(s.released,true)}</td><td>${money(s.pending,true)}</td><td>${money(s.blocked,true)}</td><td>${pct(s.value?s.blocked/s.value*100:0)}</td></tr>`).join('')||'<tr><td colspan="7">Nenhum pedido neste recorte.</td></tr>'}</tbody></table></div>
   </section>
