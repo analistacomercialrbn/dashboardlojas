@@ -172,19 +172,26 @@
   function division(month) {
     const reps = (REP.data.relatorios || []).filter(r => String(r.pagamento_rca) === month);
     const people = new Map(), semRca = new Map(), reprs = new Set();
-    const add = (pessoa, repr, v, base) => { reprs.add(repr); const o = people.get(pessoa) || { pessoa, por: {}, base: {}, total: 0 }; o.por[repr] = (o.por[repr] || 0) + v; if (base != null) o.base[repr] = (o.base[repr] || 0) + base; o.total += v; people.set(pessoa, o); };
+    // Soma a base de comissão por pessoa/representada/percentual e só no fim aplica o % e arredonda (como na planilha do Guilherme).
+    const get = pessoa => { const o = people.get(pessoa) || { pessoa, por: {}, bases: {}, total: 0 }; people.set(pessoa, o); return o; };
+    const addBase = (pessoa, repr, base, p) => { reprs.add(repr); const o = get(pessoa), k = repr + '|' + p; o.bases[k] = (o.bases[k] || 0) + base; };
+    const add = (pessoa, repr, v) => { reprs.add(repr); const o = get(pessoa); o.por[repr] = (o.por[repr] || 0) + v; };
     reps.forEach(rep => {
       const repr = rep.representada || 'De Heus';
       linesOf(rep.ocp).forEach(l => {
         const rows = cadastroFor(l.cliente, l.categoria), c = num(l.comissao);
         if (!rows.length) { const k = l.cliente + ' [' + (linhaOf(l.categoria) || '—') + ']'; semRca.set(k, (semRca.get(k) || 0) + c); return; }
         rows.forEach(r => {
-          if (r.rca && num(r.pct_rca)) add(r.rca, repr, c * num(r.pct_rca) / 100, c);
-          if (r.supervisor && num(r.pct_supervisor)) add(r.supervisor, repr, c * num(r.pct_supervisor) / 100, c);
+          if (r.rca && num(r.pct_rca)) addBase(r.rca, repr, c, num(r.pct_rca));
+          if (r.supervisor && num(r.pct_supervisor)) addBase(r.supervisor, repr, c, num(r.pct_supervisor));
         });
       });
     });
     (REP.data.outras || []).filter(o => String(o.pagamento_rca) === month).forEach(o => add(o.pessoa, o.representada, num(o.valor)));
+    people.forEach(o => {
+      Object.entries(o.bases).forEach(([k, base]) => { const [repr, p] = [k.slice(0, k.lastIndexOf('|')), num(k.slice(k.lastIndexOf('|') + 1))]; o.por[repr] = (o.por[repr] || 0) + Math.round(base * p + 1e-7) / 100; });
+      Object.keys(o.por).forEach(r => { o.por[r] = r2(o.por[r]); }); o.total = r2(Object.values(o.por).reduce((s, v) => s + v, 0));
+    });
     return { reps, people: Array.from(people.values()).sort((a, b) => b.total - a.total), semRca: Array.from(semRca.entries()).sort((a, b) => b[1] - a[1]), reprs: Array.from(reprs) };
   }
 

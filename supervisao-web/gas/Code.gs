@@ -482,6 +482,7 @@ function dashboardAction_(user, action, payload) {
     if(action==='auditLog')return auditList_(user);
     if(action==='logistics')return logisticsApi_(user,payload);
     if(action==='users')return manageUsers_(user,payload);
+    if(action==='representation')return repApi_(user,payload);
     if (action === 'activity') return recordDashboardActivity_(user, payload.module);
     if (action === 'userActivity') return dashboardActivityOverview_(user);
     requireArea_(user,'commercial');
@@ -5787,4 +5788,154 @@ function instalarGatilhoSugestoesIA() {
   });
   ScriptApp.newTrigger('enviarSugestoesIA').timeBased().everyHours(1).create();
   return 'Horário automático criado: enviarSugestoesIA de hora em hora.';
+}
+
+// ── Representação (De Heus e outras representadas) ──
+// Guarda NFs (XML), parcelas, relatórios de comissão, cadastro cliente+linha→RCA e valores manuais
+// numa planilha PRIVADA criada no Drive do dono do script (propriedade REP_SPREADSHEET_ID).
+// Nada disso fica no GitHub. Só o perfil ADMIN acessa. A leitura dos arquivos é feita na tela.
+const REP_SHEETS = {
+  notas: ['chave', 'numero', 'serie', 'emissao', 'emitente_cnpj', 'emitente', 'cliente_doc', 'cliente', 'valor', 'parcelas', 'arquivo', 'enviado_em', 'enviado_por'],
+  parcelas: ['nf', 'chave', 'parcela', 'vencimento', 'valor'],
+  relatorios: ['ocp', 'representada', 'periodo', 'pagamento_rca', 'total_comissao', 'linhas', 'arquivo', 'enviado_em', 'enviado_por'],
+  linhas: ['ocp', 'fatura', 'emissao', 'conta', 'cliente', 'valor_fatura', 'pagamento', 'vencimento', 'valor_pago', 'item', 'produto', 'categoria', 'valor_item', 'comissao', 'pct'],
+  cadastro: ['cliente', 'linha', 'rca', 'pct_rca', 'supervisor', 'pct_supervisor', 'observacao'],
+  outras: ['pagamento_rca', 'pessoa', 'representada', 'valor', 'observacao']
+};
+const REP_TAB_NAMES = { notas: 'NOTAS', parcelas: 'PARCELAS', relatorios: 'RELATORIOS', linhas: 'LINHAS_RELATORIO', cadastro: 'CADASTRO', outras: 'OUTRAS_REPRESENTADAS' };
+
+function repSpreadsheet_() {
+  const id = SCRIPT_PROPS.getProperty('REP_SPREADSHEET_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.create('Central Rebanho · Representação (privado)');
+  Object.keys(REP_SHEETS).forEach((k, i) => {
+    const sh = i === 0 ? ss.getSheets()[0].setName(REP_TAB_NAMES[k]) : ss.insertSheet(REP_TAB_NAMES[k]);
+    sh.getRange(1, 1, 1, REP_SHEETS[k].length).setValues([REP_SHEETS[k]]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange('A:Z').setNumberFormat('@');
+  });
+  SCRIPT_PROPS.setProperty('REP_SPREADSHEET_ID', ss.getId());
+  return ss;
+}
+
+function repRead_(ss, kind) {
+  const sh = ss.getSheetByName(REP_TAB_NAMES[kind]);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const cols = REP_SHEETS[kind], values = sh.getRange(2, 1, sh.getLastRow() - 1, cols.length).getValues();
+  return values.filter(r => r.some(v => v !== '' && v != null)).map(r => {
+    const o = {}; cols.forEach((c, i) => { o[c] = r[i] instanceof Date ? Utilities.formatDate(r[i], 'America/Fortaleza', 'yyyy-MM-dd') : r[i]; }); return o;
+  });
+}
+
+function repWrite_(ss, kind, rows) {
+  let sh = ss.getSheetByName(REP_TAB_NAMES[kind]);
+  if (!sh) { sh = ss.insertSheet(REP_TAB_NAMES[kind]); sh.getRange('A:Z').setNumberFormat('@'); }
+  const cols = REP_SHEETS[kind];
+  sh.clearContents();
+  const data = [cols].concat(rows.map(o => cols.map(c => o[c] == null ? '' : (typeof o[c] === 'number' ? o[c] : String(o[c]).slice(0, 500)))));
+  sh.getRange(1, 1, data.length, cols.length).setValues(data);
+  sh.getRange(1, 1, 1, cols.length).setFontWeight('bold');
+}
+
+function repNum_(v) { const n = Number(v); return isFinite(n) ? Math.round(n * 100) / 100 : 0; }
+function repPct_(v) { const n = Number(v); return isFinite(n) ? n : 0; }
+function repText_(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max || 200); }
+function repDate_(v) { const s = repText_(v, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+function repMonth_(v) { const s = repText_(v, 7); return /^\d{4}-\d{2}$/.test(s) ? s : ''; }
+
+function repApi_(user, payload) {
+  if (user.perfil !== 'ADMIN') throw new Error('A área de Representação é restrita ao administrador.');
+  const op = String(payload.op || 'load');
+  const ss = repSpreadsheet_();
+  if (op === 'load') {
+    const rcas = (() => { try { return Array.from(readRcaMap_(SpreadsheetApp.openById(CFG.auxiliarySpreadsheetId).getSheetByName('RCA')).values()).map(r => ({ code: r.code, name: r.name, supervisor: r.supervisor, active: r.active })); } catch (e) { return []; } })();
+    const out = { ok: true, spreadsheetUrl: ss.getUrl(), rcas };
+    Object.keys(REP_SHEETS).forEach(k => { out[k] = repRead_(ss, k); });
+    return out;
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('Outra gravação está em andamento. Tente de novo em instantes.');
+  try {
+    if (op === 'saveNotes') {
+      const incoming = Array.isArray(payload.notes) ? payload.notes.slice(0, 500) : [];
+      if (!incoming.length) throw new Error('Nenhuma nota válida foi enviada.');
+      const notes = repRead_(ss, 'notas'), parcels = repRead_(ss, 'parcelas'), byKey = new Map(notes.map(n => [String(n.chave), n]));
+      const now = Utilities.formatDate(new Date(), 'America/Fortaleza', 'yyyy-MM-dd HH:mm');
+      let added = 0, updated = 0;
+      incoming.forEach(n => {
+        const chave = repText_(n.chave, 60).replace(/\D/g, '');
+        const numero = repText_(n.numero, 20).replace(/\D/g, '').replace(/^0+/, '');
+        if (!chave || !numero) return;
+        const dups = (Array.isArray(n.parcelas) ? n.parcelas : []).slice(0, 60).map((p, i) => ({ nf: numero, chave, parcela: repText_(p.parcela || String(i + 1), 10), vencimento: repDate_(p.vencimento), valor: repNum_(p.valor) })).filter(p => p.vencimento);
+        const rec = { chave, numero, serie: repText_(n.serie, 5), emissao: repDate_(n.emissao), emitente_cnpj: repText_(n.emitente_cnpj, 20), emitente: repText_(n.emitente, 120), cliente_doc: repText_(n.cliente_doc, 20), cliente: repText_(n.cliente, 120), valor: repNum_(n.valor), parcelas: dups.length, arquivo: repText_(n.arquivo, 120), enviado_em: now, enviado_por: user.login };
+        if (byKey.has(chave)) updated++; else added++;
+        byKey.set(chave, rec);
+        for (let i = parcels.length - 1; i >= 0; i--) if (String(parcels[i].chave) === chave) parcels.splice(i, 1);
+        dups.forEach(p => parcels.push(p));
+      });
+      repWrite_(ss, 'notas', Array.from(byKey.values()));
+      repWrite_(ss, 'parcelas', parcels);
+      auditLog_(user.login, 'Representação: notas enviadas', added + ' novas, ' + updated + ' atualizadas');
+      return { ok: true, added, updated };
+    }
+    if (op === 'saveReport') {
+      const r = payload.report || {};
+      const ocp = repText_(r.ocp, 40);
+      if (!ocp) throw new Error('Não encontrei o número da ordem de compra (OCP) no relatório.');
+      const lines = (Array.isArray(r.lines) ? r.lines : []).slice(0, 5000).map(l => ({
+        ocp, fatura: repText_(l.fatura, 20), emissao: repDate_(l.emissao), conta: repText_(l.conta, 20), cliente: repText_(l.cliente, 120),
+        valor_fatura: repNum_(l.valor_fatura), pagamento: repDate_(l.pagamento), vencimento: repDate_(l.vencimento), valor_pago: repNum_(l.valor_pago),
+        item: repText_(l.item, 30), produto: repText_(l.produto, 120), categoria: repText_(l.categoria, 40), valor_item: repNum_(l.valor_item), comissao: repNum_(l.comissao), pct: repPct_(l.pct)
+      })).filter(l => l.fatura);
+      if (!lines.length) throw new Error('O relatório não tem linhas de comissão.');
+      const reports = repRead_(ss, 'relatorios').filter(x => String(x.ocp) !== ocp);
+      const total = Math.round(lines.reduce((s, l) => s + l.comissao, 0) * 100) / 100;
+      reports.push({ ocp, representada: repText_(r.representada || 'De Heus', 40), periodo: repText_(r.periodo, 60), pagamento_rca: repMonth_(r.pagamento_rca), total_comissao: total, linhas: lines.length, arquivo: repText_(r.arquivo, 120), enviado_em: Utilities.formatDate(new Date(), 'America/Fortaleza', 'yyyy-MM-dd HH:mm'), enviado_por: user.login });
+      const others = repRead_(ss, 'linhas').filter(x => String(x.ocp) !== ocp);
+      repWrite_(ss, 'relatorios', reports);
+      repWrite_(ss, 'linhas', others.concat(lines));
+      auditLog_(user.login, 'Representação: relatório de comissão enviado', ocp + ' · ' + lines.length + ' linhas');
+      return { ok: true, ocp, total, linhas: lines.length };
+    }
+    if (op === 'setReportMonth') {
+      const ocp = repText_(payload.ocp, 40), month = repMonth_(payload.pagamento_rca);
+      const reports = repRead_(ss, 'relatorios'); const rep = reports.find(x => String(x.ocp) === ocp);
+      if (!rep) throw new Error('Relatório não encontrado.');
+      rep.pagamento_rca = month; repWrite_(ss, 'relatorios', reports);
+      return { ok: true };
+    }
+    if (op === 'deleteReport') {
+      const ocp = repText_(payload.ocp, 40);
+      repWrite_(ss, 'relatorios', repRead_(ss, 'relatorios').filter(x => String(x.ocp) !== ocp));
+      repWrite_(ss, 'linhas', repRead_(ss, 'linhas').filter(x => String(x.ocp) !== ocp));
+      auditLog_(user.login, 'Representação: relatório removido', ocp);
+      return { ok: true };
+    }
+    if (op === 'deleteNote') {
+      const chave = repText_(payload.chave, 60);
+      repWrite_(ss, 'notas', repRead_(ss, 'notas').filter(x => String(x.chave) !== chave));
+      repWrite_(ss, 'parcelas', repRead_(ss, 'parcelas').filter(x => String(x.chave) !== chave));
+      return { ok: true };
+    }
+    if (op === 'saveCadastro') {
+      const rows = (Array.isArray(payload.rows) ? payload.rows : []).slice(0, 1000).map(r => ({
+        cliente: repText_(r.cliente, 120), linha: repText_(r.linha || '*', 20).toUpperCase() || '*', rca: repText_(r.rca, 80), pct_rca: repPct_(r.pct_rca),
+        supervisor: repText_(r.supervisor, 80), pct_supervisor: repPct_(r.pct_supervisor), observacao: repText_(r.observacao, 200)
+      })).filter(r => r.cliente);
+      repWrite_(ss, 'cadastro', rows);
+      auditLog_(user.login, 'Representação: cadastro de clientes salvo', rows.length + ' linhas');
+      return { ok: true, rows: rows.length };
+    }
+    if (op === 'saveOutras') {
+      const month = repMonth_(payload.pagamento_rca);
+      if (!month) throw new Error('Informe o mês de pagamento.');
+      const rows = (Array.isArray(payload.rows) ? payload.rows : []).slice(0, 300).map(r => ({ pagamento_rca: month, pessoa: repText_(r.pessoa, 80), representada: repText_(r.representada, 60), valor: repNum_(r.valor), observacao: repText_(r.observacao, 200) })).filter(r => r.pessoa && r.representada && r.valor);
+      repWrite_(ss, 'outras', repRead_(ss, 'outras').filter(x => String(x.pagamento_rca) !== month).concat(rows));
+      auditLog_(user.login, 'Representação: outras representadas salvas', month + ' · ' + rows.length + ' valores');
+      return { ok: true, rows: rows.length };
+    }
+    throw new Error('Operação inválida.');
+  } finally {
+    lock.releaseLock();
+  }
 }
