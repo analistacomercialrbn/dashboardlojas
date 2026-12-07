@@ -734,10 +734,12 @@ function teamsValue(value,indicator){
   return indicator==='clients'?integer(value):dec(value);
 }
 
-function teamsRanking(rows,indicator){
-  // Com fornecedor escolhido não existe meta: o ranking de faturamento ordena pelo valor vendido do fornecedor.
-  const bySupplier=normalizeMulti(state.filters.supplier).length>0;
-  const score=row=>indicator==='revenue'?(row.projectedAttainment??(bySupplier?row.revenue:null)):row[indicator];
+function teamsRanking(rows,indicator,opts={}){
+  // Com fornecedor escolhido (Faturamento): % de cada RCA no total vendido do fornecedor pelo recorte. Sem meta e sem R$.
+  const bySupplier=opts.supplier===true;
+  const supplierTotal=bySupplier?rows.reduce((sum,row)=>sum+Math.max(0,Number(row.revenue)||0),0):0;
+  rows=rows.map(row=>bySupplier?{...row,share:supplierTotal&&row.revenue>0?row.revenue/supplierTotal*100:null}:row);
+  const score=row=>bySupplier?row.share:indicator==='revenue'?row.projectedAttainment:row[indicator];
   const list=rows.map(row=>({...row,score:score(row)})).sort((a,b)=>{
     if(a.score==null&&b.score!=null)return 1;
     if(a.score!=null&&b.score==null)return -1;
@@ -748,8 +750,8 @@ function teamsRanking(rows,indicator){
   return list.map((row,index)=>{
     if(row.score!=null&&row.score!==lastScore){rank=index+1;lastScore=row.score;}
     const goal=row.goals?.[indicator];
-    const ratio=indicator==='revenue'?row.projectedAttainment:goal&&row[indicator]!=null?row[indicator]/goal*100:null;
-    let tone='muted',status=indicator==='revenue'?(bySupplier?'Fornecedor sem meta':'Sem meta cadastrada'):'Sem faturamento';
+    const ratio=bySupplier?null:indicator==='revenue'?row.projectedAttainment:goal&&row[indicator]!=null?row[indicator]/goal*100:null;
+    let tone='muted',status=bySupplier?'Sem venda do fornecedor':indicator==='revenue'?'Sem meta cadastrada':'Sem faturamento';
     if(row.score!=null){
       if(ratio!=null){tone=ratio>=100?'green':ratio>=90?'yellow':'red';status=tone==='green'?'Meta alcançada':tone==='yellow'?'Perto da meta':'Abaixo da meta';
         if(indicator==='revenue')status=tone==='green'?'Projeção ≥ 100%':tone==='yellow'?'Projeção de 90% a 99,9%':'Projeção < 90%';
@@ -845,18 +847,24 @@ function bindTeamsSupervisors(){
   update();
 }
 
+// Modo fornecedor: Faturamento com fornecedor escolhido no filtro.
+function tvSupplierMode(indicator=TEAMS.indicator){return indicator==='revenue'&&normalizeMulti(state.filters.supplier).length>0;}
+function tvSupplierName(){const v=normalizeMulti(state.filters.supplier);return v.length===1?String(v[0]).replace(/^\s*\d+\s*-\s*/,'').replace(/\s+(DO BRASIL\s+)?(LTDA|S\.?A\.?|EIRELI|ME)\.?$/i,'').trim():v.length+' fornecedores';}
 function tvScale(model){
+  if(model.revenue&&tvSupplierMode())return Math.max(1,...model.eligible.map(r=>Number(r.share)||0))*1.08;
   if(model.revenue)return Math.min(150,Math.max(110,...model.eligible.map(r=>Number(r.score)||0)));
   return Math.max(1,...model.eligible.map(r=>Math.max(0,Number(r.score)||0)),...model.ranked.map(r=>Number(r.goals?.[model.indicator])||0))*1.08;
 }
 function tvBar(row,model,scale){
   const w=v=>v==null||!Number.isFinite(Number(v))?0:Math.max(0,Math.min(100,Number(v)/scale*100));
+  if(model.revenue&&tvSupplierMode())return `<div class="tv-bar tone-${row.tone}" aria-hidden="true"><i class="a" style="width:${w(row.share)}%"></i></div>`;
   const goal=model.revenue?(row.goals?.revenue?100:null):row.goals?.[model.indicator];
   const actual=model.revenue?row.attainment:row[model.indicator];
   return `<div class="tv-bar tone-${row.tone}" aria-hidden="true">${model.revenue?`<i class="p" style="width:${w(row.projectedAttainment)}%"></i>`:''}<i class="a" style="width:${w(actual)}%"></i>${goal?`<span class="g" style="left:${w(goal)}%"></span>`:''}</div>`;
 }
-function tvMain(row,model){return model.revenue?(row.projectedAttainment==null&&normalizeMulti(state.filters.supplier).length?money(row.revenue,true):pct(row.projectedAttainment)):teamsValue(row[model.indicator],model.indicator);}
+function tvMain(row,model){return model.revenue?(tvSupplierMode()?pct(row.share):pct(row.projectedAttainment)):teamsValue(row[model.indicator],model.indicator);}
 function tvDetail(row,model){
+  if(model.revenue&&tvSupplierMode())return row.share!=null?'do total vendido de '+tvSupplierName():'sem venda de '+tvSupplierName();
   if(model.revenue)return row.goals?.revenue?'Faturado '+pct(row.attainment)+' da meta':'sem meta';
   const goal=row.goals?.[model.indicator];return goal?'Meta '+teamsValue(goal,model.indicator)+' · '+pct(row.ratio)+' atingido':'';
 }
@@ -881,7 +889,8 @@ function renderTeams(payload){
   const [y,m]=String(cal.month||'').split('-'),monthLabel=m?MONTH_NAMES[Number(m)-1]+' '+y:'';
   const days=cal.closed?'mês encerrado':cal.future?'mês futuro':integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês';
   const tones={green:0,yellow:0,red:0,muted:0};ranked.forEach(r=>{tones[r.tone in tones?r.tone:'muted']++;});
-  const toneText=revenue?{green:'projeção ≥ 100%',yellow:'de 90% a 99,9%',red:'abaixo de 90%',muted:'sem meta'}
+  const sm=tvSupplierMode(indicator),smName=sm?tvSupplierName():'',smTop=sm?eligible.slice(0,3).reduce((t,r)=>t+(r.share||0),0):null;
+  const toneText=sm?{green:'faixa de cima',yellow:'faixa do meio',red:'faixa de baixo',muted:'sem venda de '+smName}:revenue?{green:'projeção ≥ 100%',yellow:'de 90% a 99,9%',red:'abaixo de 90%',muted:'sem meta'}
     :indicatorGoals?{green:'meta alcançada / grupo de cima',yellow:'perto da meta / grupo do meio',red:'abaixo / grupo de baixo',muted:'sem resultado'}
     :{green:'grupo de cima',yellow:'grupo do meio',red:'grupo de baixo',muted:'sem resultado'};
   const outSups=normalizeMulti(state.filters.supervisor).length?[]:(payload.supervisorOptions||[]).filter(o=>tvDefaultOut(o.name)).map(o=>o.name);
@@ -889,25 +898,25 @@ function renderTeams(payload){
   for(const [key,name] of [['rca','RCA'],['department','Departamento'],['supplier','Fornecedor'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scopeParts.push(name+': '+v.join(', '));}
   const top=eligible.slice(0,3),rest=ranked.filter(r=>!top.includes(r)),scale=tvScale(model);
   const medals=['gold','silver','bronze'];
-  const facts=revenue?[['Da meta',pct(attainment),'faturado de '+integer(withGoal.length)+' RCAs com meta'],['Projeção',pct(projection),cal.closed?'mês encerrado':projLabel()]]
+  const facts=sm?[['Líder',eligible[0]?pct(eligible[0].share):'—',eligible[0]?eligible[0].name:'sem venda no recorte'],['Top 3',pct(smTop),'do total vendido de '+smName]]:revenue?[['Da meta',pct(attainment),'faturado de '+integer(withGoal.length)+' RCAs com meta'],['Projeção',pct(projection),cal.closed?'mês encerrado':projLabel()]]
     :[[config.label+' da equipe',teamsValue(payload.summary?.[indicator],indicator),config.unit],...(indicatorGoals?[['Com meta',integer(indicatorGoals)+' RCAs','meta cadastrada no indicador']]:[])];
   const read=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(payload.updatedAt));
-  const legend=revenue?'Barra escura: faturado · barra clara: projeção ('+projLabel()+') · risco: meta (100%).':'Barra: resultado comparado com o maior do recorte'+(indicatorGoals?' · risco: meta do RCA.':'.');
+  const legend=sm?'Barra: participação de cada RCA no total vendido de '+smName+' no mês (comparada com o líder). Sem valores em reais e sem meta.':revenue?'Barra escura: faturado · barra clara: projeção ('+projLabel()+') · risco: meta (100%).':'Barra: resultado comparado com o maior do recorte'+(indicatorGoals?' · risco: meta do RCA.':'.');
   const outs=['Somente RCAs ativos',outSups.length?outSups.join(', ')+' fora do ranking':'',TV_FORA_DA_PAGINA.length?TV_FORA_DA_PAGINA.join(', ')+' fora da página':''].filter(Boolean).join('; ');
   $('#content').className='teams-view tv-report';
   $('#content').innerHTML=`${teamsTabs(payload)}
   <section class="tv-hero">
     <div class="tv-hero-top">
-      <div class="tv-hero-title"><p class="ov-k">${esc(tvGroupLabel(TEAMS.group))} · ${esc(monthLabel)}</p><h2>${esc(TV_QUESTIONS[indicator]||config.label)}</h2><p class="tv-hs">${revenue?'Ordem pela projeção de atingimento':'Ordem pelo resultado real · empates na mesma posição'} · ${esc(days)}</p><p class="tv-hs">${esc(scopeParts.join(' · '))}</p></div>
+      <div class="tv-hero-title"><p class="ov-k">${esc(tvGroupLabel(TEAMS.group))} · ${esc(monthLabel)}</p><h2>${esc(sm?'Quem mais vendeu '+smName+'?':TV_QUESTIONS[indicator]||config.label)}</h2><p class="tv-hs">${sm?'Ordem pela participação no total vendido do fornecedor':revenue?'Ordem pela projeção de atingimento':'Ordem pelo resultado real · empates na mesma posição'} · ${esc(days)}</p><p class="tv-hs">${esc(scopeParts.join(' · '))}</p></div>
       <div class="tv-hero-facts"><div><p class="ov-k">RCAs no ranking</p><p class="tv-hv">${integer(ranked.length)}</p><p class="tv-hs">${esc(outSups.length?'sem '+outSups.join(', '):'todas as supervisões marcadas')}</p></div>${facts.map(([l,v,n])=>`<div><p class="ov-k">${esc(l)}</p><p class="tv-hv">${esc(v)}</p><p class="tv-hs">${esc(n)}</p></div>`).join('')}</div>
     </div>
     <div><div class="tv-dist">${['green','yellow','red','muted'].filter(t=>tones[t]).map(t=>`<i class="${t}" style="flex:${tones[t]}"></i>`).join('')}</div>
       <div class="tv-dist-legend">${['green','yellow','red','muted'].map(t=>`<span class="${tones[t]?'':'is-zero'}"><b class="${t}">● ${integer(tones[t])}</b> ${esc(toneText[t])}</span>`).join('')}</div></div>
   </section>
-  ${top.length?`<div class="tv-podium">${top.map((r,i)=>`<article class="tv-pod ${medals[i]}"><div class="tv-pod-top"><span class="tv-medal">${integer(r.rank)}º</span><div class="tv-pod-name"><strong>${esc(r.name)}</strong><small>RCA ${esc(r.code)} · ${esc(r.supervisor)}</small></div><div class="tv-pod-value"><strong class="tone-${r.tone}">${tvMain(r,model)}</strong><small>${revenue?'projeção':esc(config.unit)}</small></div></div>${tvBar(r,model,scale)}${tvDetail(r,model)?`<p class="ov-s">${esc(tvDetail(r,model))}</p>`:''}</article>`).join('')}</div>`:''}
-  <section class="tv-rank">${rest.length?`<div class="ov-table-wrap"><table class="tv-table"><thead><tr><th data-sort-ready="1">Pos.</th><th data-sort-ready="1">Vendedor</th><th data-sort-ready="1" class="bar">${revenue?'Faturado e projeção × meta':'Resultado'+(indicatorGoals?' × meta':'')}</th><th data-sort-ready="1" class="num">${revenue?'Faturado':'Resultado'}</th><th data-sort-ready="1" class="num">${revenue?'Projeção':indicatorGoals?'% da meta':''}</th></tr></thead><tbody>${rest.map(r=>{
-      const noGoal=revenue&&!r.goals?.revenue;
-      return `<tr class="tone-${r.tone}"><td class="pos">${r.rank?integer(r.rank)+'º':'—'}</td><td><b>${esc(r.name)}</b> <span class="ov-s">· RCA ${esc(r.code)} · ${esc(r.supervisor)}</span></td><td class="bar">${tvBar(r,model,scale)}</td>${noGoal?'<td class="num ov-s" colspan="2">sem meta</td>':`<td class="num">${revenue?pct(r.attainment):teamsValue(r[indicator],indicator)}</td><td class="num"><b class="tone-${r.tone}">${revenue?pct(r.projectedAttainment):indicatorGoals&&r.goals?.[indicator]?pct(r.ratio):''}</b></td>`}</tr>`;}).join('')}</tbody></table></div>`:'<p class="ov-s tv-empty">'+(ranked.length?'Todos os RCAs do recorte estão no pódio.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
+  ${top.length?`<div class="tv-podium">${top.map((r,i)=>`<article class="tv-pod ${medals[i]}"><div class="tv-pod-top"><span class="tv-medal">${integer(r.rank)}º</span><div class="tv-pod-name"><strong>${esc(r.name)}</strong><small>RCA ${esc(r.code)} · ${esc(r.supervisor)}</small></div><div class="tv-pod-value"><strong class="tone-${r.tone}">${tvMain(r,model)}</strong><small>${sm?'participação':revenue?'projeção':esc(config.unit)}</small></div></div>${tvBar(r,model,scale)}${tvDetail(r,model)?`<p class="ov-s">${esc(tvDetail(r,model))}</p>`:''}</article>`).join('')}</div>`:''}
+  <section class="tv-rank">${rest.length?`<div class="ov-table-wrap"><table class="tv-table"><thead><tr><th data-sort-ready="1">Pos.</th><th data-sort-ready="1">Vendedor</th><th data-sort-ready="1" class="bar">${sm?'Participação no total de '+esc(smName):revenue?'Faturado e projeção × meta':'Resultado'+(indicatorGoals?' × meta':'')}</th><th data-sort-ready="1" class="num">${sm?'':revenue?'Faturado':'Resultado'}</th><th data-sort-ready="1" class="num">${sm?'Participação':revenue?'Projeção':indicatorGoals?'% da meta':''}</th></tr></thead><tbody>${rest.map(r=>{
+      const noGoal=revenue&&!sm&&!r.goals?.revenue;
+      return `<tr class="tone-${r.tone}"><td class="pos">${r.rank?integer(r.rank)+'º':'—'}</td><td><b>${esc(r.name)}</b> <span class="ov-s">· RCA ${esc(r.code)} · ${esc(r.supervisor)}</span></td><td class="bar">${tvBar(r,model,scale)}</td>${sm?`<td class="num"></td><td class="num"><b class="tone-${r.tone}">${r.share!=null?pct(r.share):'sem venda'}</b></td>`:noGoal?'<td class="num ov-s" colspan="2">sem meta</td>':`<td class="num">${revenue?pct(r.attainment):teamsValue(r[indicator],indicator)}</td><td class="num"><b class="tone-${r.tone}">${revenue?pct(r.projectedAttainment):indicatorGoals&&r.goals?.[indicator]?pct(r.ratio):''}</b></td>`}</tr>`;}).join('')}</tbody></table></div>`:'<p class="ov-s tv-empty">'+(ranked.length?'Todos os RCAs do recorte estão no pódio.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
     <div class="tv-foot"><p class="ov-s">${esc(legend)} ${esc(outs)}.</p><p class="ov-s">Leitura: ${esc(read)}</p></div>
   </section>
   <span data-capture-end></span>
@@ -917,7 +926,7 @@ function renderTeams(payload){
 
 function teamsModel(payload,indicator=TEAMS.indicator,search=TEAMS.search){
   const revenue=indicator==='revenue',config=TEAM_INDICATORS[indicator];
-  const ranked=teamsRanking(payload.rows.filter(row=>row.active===true),indicator),eligible=ranked.filter(row=>row.score!=null),leader=eligible[0];
+  const ranked=teamsRanking(payload.rows.filter(row=>row.active===true),indicator,{supplier:tvSupplierMode(indicator)}),eligible=ranked.filter(row=>row.score!=null),leader=eligible[0];
   const withGoal=ranked.filter(row=>row.goals?.revenue>0),goal=withGoal.reduce((sum,row)=>sum+row.goals.revenue,0);
   const actual=withGoal.reduce((sum,row)=>sum+row.revenue,0),projected=withGoal.reduce((sum,row)=>sum+(row.projected||0),0);
   const attainment=goal?actual/goal*100:null,projection=goal&&payload.calendar.factor!=null?projected/goal*100:null;
