@@ -860,7 +860,8 @@ function tvBar(row,model,scale){
   if(model.revenue&&tvSupplierMode())return `<div class="tv-bar tone-${row.tone}" aria-hidden="true"><i class="a" style="width:${w(row.share)}%"></i></div>`;
   const goal=model.revenue?(row.goals?.revenue?100:null):row.goals?.[model.indicator];
   const actual=model.revenue?row.attainment:row[model.indicator];
-  return `<div class="tv-bar tone-${row.tone}" aria-hidden="true">${model.revenue?`<i class="p" style="width:${w(row.projectedAttainment)}%"></i>`:''}<i class="a" style="width:${w(actual)}%"></i>${goal?`<span class="g" style="left:${w(goal)}%"></span>`:''}</div>`;
+  const withOpen=model.revenue&&model.payload?.calendar?.projOpen&&row.open!=null&&row.goals?.revenue?((Number(row.revenue)||0)+row.open)/row.goals.revenue*100:null;
+  return `<div class="tv-bar tone-${row.tone}" aria-hidden="true">${model.revenue?`<i class="p" style="width:${w(row.projectedAttainment)}%"></i>`:''}${withOpen!=null?`<i class="o" style="width:${w(withOpen)}%"></i>`:''}<i class="a" style="width:${w(actual)}%"></i>${goal?`<span class="g" style="left:${w(goal)}%"></span>`:''}</div>`;
 }
 function tvMain(row,model){return model.revenue?(tvSupplierMode()?pct(row.share):pct(row.projectedAttainment)):teamsValue(row[model.indicator],model.indicator);}
 function tvDetail(row,model){
@@ -901,7 +902,7 @@ function renderTeams(payload){
   const facts=sm?[['Líder',eligible[0]?pct(eligible[0].share):'—',eligible[0]?eligible[0].name:'sem venda no recorte'],['Top 3',pct(smTop),'do total vendido de '+smName]]:revenue?[['Da meta',pct(attainment),'faturado de '+integer(withGoal.length)+' RCAs com meta'],['Projeção',pct(projection),cal.closed?'mês encerrado':projLabel()]]
     :[[config.label+' da equipe',teamsValue(payload.summary?.[indicator],indicator),config.unit],...(indicatorGoals?[['Com meta',integer(indicatorGoals)+' RCAs','meta cadastrada no indicador']]:[])];
   const read=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(payload.updatedAt));
-  const legend=sm?'Barra: participação de cada RCA no total vendido de '+smName+' no mês (comparada com o líder). Sem valores em reais e sem meta.':revenue?'Barra escura: faturado · barra clara: projeção ('+projLabel()+') · risco: meta (100%).':'Barra: resultado comparado com o maior do recorte'+(indicatorGoals?' · risco: meta do RCA.':'.');
+  const legend=!sm&&revenue&&cal.projOpen?'Barra escura: faturado · média: + 95% dos pedidos em aberto · clara: projeção pelo ritmo de dias úteis · risco: meta (100%).':sm?'Barra: participação de cada RCA no total vendido de '+smName+' no mês (comparada com o líder). Sem valores em reais e sem meta.':revenue?'Barra escura: faturado · barra clara: projeção ('+projLabel()+') · risco: meta (100%).':'Barra: resultado comparado com o maior do recorte'+(indicatorGoals?' · risco: meta do RCA.':'.');
   const outs=['Somente RCAs ativos',outSups.length?outSups.join(', ')+' fora do ranking':'',TV_FORA_DA_PAGINA.length?TV_FORA_DA_PAGINA.join(', ')+' fora da página':''].filter(Boolean).join('; ');
   $('#content').className='teams-view tv-report';
   $('#content').innerHTML=`${teamsTabs(payload)}
@@ -1077,7 +1078,7 @@ function renderOverview(p){
   </section>
   <section class="ov-card ov-rcas" id="ovRcas"><p class="ov-k">RCAs no ritmo da meta</p><p class="ov-s">${ovMonthReady()?'Somando os indicadores das equipes…':'Escolha um ano e um mês nos filtros para ver RCAs, equipes e supervisões.'}</p></section>
   <div class="ov-row">
-    <section class="ov-card ov-chart"><div class="ov-head"><p class="ov-k">Ritmo de faturamento · ${esc(yy&&yy!=='Todos'?yy:'')} × ${esc(yy&&yy!=='Todos'?String(Number(yy)-1):'ano anterior')}</p><p class="ov-s ov-legend-txt"><b class="l-cur">━ ${esc(yy&&yy!=='Todos'?yy:'atual')}</b> · <b class="l-prev">┅ ${esc(yy&&yy!=='Todos'?String(Number(yy)-1):'anterior')}</b> · <b class="l-proj">┄ projeção</b></p></div><div class="ov-chart-wrap"><canvas id="overviewMonthly"></canvas></div></section>
+    <section class="ov-card ov-chart"><div class="ov-head"><p class="ov-k">Ritmo de faturamento · ${esc(yy&&yy!=='Todos'?yy:'')} × ${esc(yy&&yy!=='Todos'?String(Number(yy)-1):'ano anterior')}</p><p class="ov-s ov-legend-txt"><b class="l-cur">━ ${esc(yy&&yy!=='Todos'?yy:'atual')}</b> · <b class="l-prev">┅ ${esc(yy&&yy!=='Todos'?String(Number(yy)-1):'anterior')}</b> · ${PROJ.open?'<b class="l-open">┄ + em aberto (95%)</b> · ':''}<b class="l-proj">┄ projeção</b></p></div><div class="ov-chart-wrap"><canvas id="overviewMonthly"></canvas></div></section>
     <section class="ov-card ov-attention"><p class="ov-k">Pontos de atenção</p>${insights.length?insights.slice(0,3).map(i=>`<div class="ov-att ${esc(i.level||'attention')}"><p class="ov-s ov-att-title">${esc(i.title)}</p><p class="ov-v ov-v-md">${i.kind==='money'?money(i.value,true):pct(i.value)}</p><p class="ov-s">${esc(i.text||'')}</p></div>`).join(''):'<div class="ov-att opportunity"><p class="ov-s ov-att-title">Recorte estável</p><p class="ov-s">Nenhum alerta forte identificado.</p></div>'}</section>
   </div>
   <section class="ov-card ov-deps"><div class="ov-head"><p class="ov-k">Departamentos · faturado × meta</p><p class="ov-s">ordenados por faturamento · clique para filtrar</p></div>
@@ -1099,6 +1100,7 @@ function ovDrawChart(p,calendar){
   // Projeção do mês em andamento: mesmo ritmo por dias úteis da faixa azul.
   if(calendar&&calendar.factor&&calendar.factor>1){
     const m=Number(String(calendar.month||'').slice(5,7)),i=monthly.findIndex(x=>x.month===m);
+    if(i>0&&calendar.projOpen){const withOpen=monthly[i].revenue+(Number(p.openAll)||0);sets.push({label:'Faturado + 95% em aberto',data:monthly.map((x,j)=>j===i?withOpen:j===i-1?x.revenue:null),borderColor:'#7f9bd0',backgroundColor:'#7f9bd0',borderDash:[6,4],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
     if(i>0){const projected=calendar.projOpen?projOpenPace(monthly[i].revenue+(Number(p.openAll)||0),calendar.factor):monthly[i].revenue*calendar.factor;sets.push({label:'Projeção',data:monthly.map((x,j)=>j===i?projected:j===i-1?x.revenue:null),borderColor:'#4a72d1',backgroundColor:'#4a72d1',borderDash:[2,6],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
   }
   if(OV.chart){try{OV.chart.$motionCleanup?.();OV.chart.destroy();}catch{}state.charts=state.charts.filter(x=>x!==OV.chart);}
@@ -1933,8 +1935,8 @@ function mtCell(row,k,fmt,running){
   if(k==='margin'&&!MT.p.goals.canMargin)return '<span class="ov-s">—</span>';
   if(v==null)return '<span class="ov-s">—</span>';
   if(g==null)return `<b>${fmt(v)}</b>`;
-  const att=v/g*100,proj=k==='revenue'&&running&&row.projected.revenue!=null?row.projected.revenue/g*100:null;
-  return `<b>${fmt(v)}</b><small class="mt-att ${mtTone(proj??att)}">${pct(att)}${proj!=null?' · proj. '+pct(proj):''}</small><small class="ov-s">meta ${fmt(g)}</small>`;
+  const att=v/g*100,proj=k==='revenue'&&running&&row.projected.revenue!=null?row.projected.revenue/g*100:null,wo=k==='revenue'&&running&&row.raw?.open>0?(v+row.raw.open)/g*100:null;
+  return `<b>${fmt(v)}</b><small class="mt-att ${mtTone(proj??att)}">${pct(att)}${wo!=null?' · c/ aberto '+pct(wo):''}${proj!=null?' · proj. '+pct(proj):''}</small><small class="ov-s">meta ${fmt(g)}</small>`;
 }
 function mtMonthName(m){return MONTH_NAMES[m-1]||'';}
 function mtPeriod(months){
@@ -1957,8 +1959,8 @@ function renderMetas(p){
   const days=g.calendar?(g.calendar.closed?'mês encerrado':g.calendar.future?'mês futuro':integer(g.calendar.remainingToday??g.calendar.remaining)+' dias úteis até o fim do mês'):'';
   const heroBlock=([k,l,fmt,sub])=>{
     if(k==='margin'&&!g.canMargin)return '';
-    const v=c.values[k],goal=c.goals[k],att=goal!=null&&v!=null?v/goal*100:null,proj=k==='revenue'&&g.running&&c.projected.revenue!=null&&goal?c.projected.revenue/goal*100:null;
-    return `<div class="mt-hb ${k==='revenue'?'is-main':''}"><p class="ov-k">${esc(l)}</p><p class="${k==='revenue'?'mt-hv-lg':'ov-hv'}">${v==null?'—':fmt(v)}</p>${goal!=null?`<p class="ov-hs">meta ${fmt(goal)} · <b class="mt-att ${mtTone(proj??att)}">${pct(att)}</b>${proj!=null?' · projeção '+pct(proj):''}</p>`:`<p class="ov-hs mt-nogoal">sem meta</p>`}<p class="ov-hs">${esc(sub)}</p></div>`;
+    const v=c.values[k],goal=c.goals[k],att=goal!=null&&v!=null?v/goal*100:null,proj=k==='revenue'&&g.running&&c.projected.revenue!=null&&goal?c.projected.revenue/goal*100:null,wo=k==='revenue'&&g.running&&c.raw?.open>0&&goal?(v+c.raw.open)/goal*100:null;
+    return `<div class="mt-hb ${k==='revenue'?'is-main':''}"><p class="ov-k">${esc(l)}</p><p class="${k==='revenue'?'mt-hv-lg':'ov-hv'}">${v==null?'—':fmt(v)}</p>${goal!=null?`<p class="ov-hs">meta ${fmt(goal)} · <b class="mt-att ${mtTone(proj??att)}">${pct(att)}</b>${wo!=null?' · com aberto '+pct(wo):''}${proj!=null?' · projeção '+pct(proj):''}</p>`:`<p class="ov-hs mt-nogoal">sem meta</p>`}<p class="ov-hs">${esc(sub)}</p></div>`;
   };
   const acc=g.acc,period=mtPeriod(acc.months);
   $('#content').innerHTML=`<div class="tv-toolbar mt-toolbar">${sup}${rcaSel}<span class="ov-s mt-period">${esc(mName)}${g.running?' até dia '+g.cutDay+' · '+esc(days):''}${g.fallback?' · “Todos os meses”: mostrando o mês mais recente':''}</span></div>
@@ -2006,20 +2008,29 @@ function mtDrawTable(){
   <tfoot>${g.sups.map(s=>line(s,'mt-sup','<b>Total '+esc(s.name)+'</b>',integer(s.count)+' RCAs')).join('')}${line(g.company,'mt-co','<b>Empresa</b>',integer(g.company.count)+' RCAs')}</tfoot></table>`;
   $$('[data-mt-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.mtSort;if(MT.sort===k)MT.dir*=-1;else{MT.sort=k;MT.dir=k==='name'||k==='supervisor'?1:-1;}mtDrawTable();});
 }
+// Mês em andamento com a chave ligada: barra empilhada = faturado + 95% em aberto + projeção pelo ritmo.
+function mtOpenStack(g,data){
+  const c=g.company,i=data.findIndex(x=>x.running);if(!g.projOpen||i<0||!c)return [];
+  const open=Number(c.raw?.open)||0,rest=Math.max(0,(Number(c.projected?.revenue)||0)-(Number(data[i].revenue)||0)-open);
+  const at=v=>data.map((_,j)=>j===i?v:null);
+  return [{type:'bar',label:'+ 95% em aberto',data:at(open),backgroundColor:'#9db9ff',borderRadius:6,order:2,stack:'r'},{type:'bar',label:'Projeção pelo ritmo',data:at(rest),backgroundColor:'#dfe6f3',borderRadius:6,order:2,stack:'r'}];
+}
 function mtDrawChart(){
   const g=MT.p?.goals,canvas=$('#mtMonthly');if(!g||!canvas)return;
   const data=g.monthly,labels=data.map(x=>MONTH_NAMES[x.month-1].slice(0,3)+(x.running?'*':''));
   const top={id:'mtTop',afterDatasetsDraw(ch){
-    const ctx=ch.ctx,bars=ch.getDatasetMeta(0),line=ch.getDatasetMeta(1);ctx.save();ctx.textAlign='center';ctx.textBaseline='bottom';
-    data.forEach((x,i)=>{if(x.future)return;const b=bars.data[i],l=line.data[i];const yTop=Math.min(b?.y??Infinity,x.meta!=null&&l?l.y:Infinity)-6;
+    const ctx=ch.ctx,bars=ch.getDatasetMeta(0),line=ch.getDatasetMeta(ch.data.datasets.findIndex(d=>d.label==='Meta'));ctx.save();ctx.textAlign='center';ctx.textBaseline='bottom';
+    const stackTop=i=>Math.min(...ch.data.datasets.map((d,k)=>d.type==='bar'?ch.getDatasetMeta(k).data[i]?.y??Infinity:Infinity));
+    data.forEach((x,i)=>{if(x.future)return;const b=bars.data[i],l=line.data[i];const yTop=Math.min(stackTop(i),x.meta!=null&&l?l.y:Infinity)-6;
       if(x.attainment!=null){ctx.font='700 11px Inter,system-ui,sans-serif';ctx.fillStyle=x.attainment>=100?'#1f8a5b':x.attainment>=90?'#9a6b00':'#c2453f';ctx.fillText(pct(x.attainment),b.x,yTop);}
       else if(x.revenue!=null){ctx.font='600 10px Inter,system-ui,sans-serif';ctx.fillStyle='#5b6785';ctx.fillText('sem meta',b.x,yTop);}});
     ctx.restore();}};
   chart(canvas,'bar',{labels,datasets:[
-    {type:'bar',label:'Faturado',data:data.map(x=>x.revenue),backgroundColor:data.map(x=>x.running?'#7f97cf':'#14275c'),borderRadius:6,order:2},
-    {type:'line',label:'Meta',data:data.map(x=>x.meta),borderColor:'#e0731e',backgroundColor:'#e0731e',borderWidth:3,pointRadius:4,pointHoverRadius:6,spanGaps:false,tension:0,order:1}
+    {type:'bar',label:'Faturado',data:data.map(x=>x.revenue),backgroundColor:data.map(x=>x.running?'#7f97cf':'#14275c'),borderRadius:6,order:2,stack:'r'},
+    ...mtOpenStack(g,data),
+    {type:'line',label:'Meta',data:data.map(x=>x.meta),borderColor:'#e0731e',backgroundColor:'#e0731e',borderWidth:3,pointRadius:4,pointHoverRadius:6,spanGaps:false,tension:0,order:1,stack:'meta'}
   ]},{layout:{padding:{top:22}},plugins:{legend:{display:true,position:'top',align:'start',labels:{boxWidth:10,usePointStyle:true,font:{size:11}}},tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${ctx.raw==null?'sem meta':money(ctx.raw,true)}`}}},
-    scales:{x:{grid:{display:false},border:{display:false},ticks:{color:'#5b6785',font:{size:11}}},y:{beginAtZero:true,grace:'12%',grid:{color:'#EEF0F5'},border:{display:false},ticks:{color:'#7A8294',font:{size:10},callback:v=>money(v,true)}}}},[top]);
+    scales:{x:{stacked:true,grid:{display:false},border:{display:false},ticks:{color:'#5b6785',font:{size:11}}},y:{stacked:true,beginAtZero:true,grace:'12%',grid:{color:'#EEF0F5'},border:{display:false},ticks:{color:'#7A8294',font:{size:10},callback:v=>money(v,true)}}}},[top]);
 }
 
 bootstrap();
