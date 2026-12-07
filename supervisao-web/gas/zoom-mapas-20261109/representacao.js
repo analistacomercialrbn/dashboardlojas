@@ -140,7 +140,7 @@
       else {
         const ps = parcels.filter(x => nfKey(x.nf) === nfKey(p.fatura));
         const byDate = ps.find(x => Math.abs(daysBetween(x.vencimento, p.vencimento)) <= 5);
-        const close = x => Math.abs(num(x.valor) - p.valor_pago) <= Math.max(1, num(x.valor) * 0.01);
+        const close = x => Math.abs(num(x.valor) - p.valor_pago) <= Math.max(1, num(x.valor) * 0.002);
         if (Math.abs(num(note.valor) - p.valor_fatura) > Math.max(1, p.valor_fatura * 0.01)) { status = 'bad'; msg = 'Valor da NF diferente (XML ' + brl(note.valor) + ')'; }
         else if (byDate && close(byDate)) { status = 'ok'; msg = 'Confere · parcela ' + byDate.parcela + ' de ' + ps.length; }
         else if (byDate) { status = 'bad'; msg = 'Valor da parcela diferente (XML ' + brl(byDate.valor) + ')'; }
@@ -162,7 +162,7 @@
       const ps = (REP.data.parcelas || []).filter(p => String(p.chave) === String(n.chave)), info = paid.get(nfKey(n.numero));
       const rate = info && info.pago > 0 ? info.com / info.pago : (clientPct.get(norm(n.cliente)) && clientPct.get(norm(n.cliente)).v > 0 ? clientPct.get(norm(n.cliente)).c / clientPct.get(norm(n.cliente)).v : null);
       ps.forEach(p => {
-        const hit = info && Array.from(info.venc.values()).find(v => Math.abs(daysBetween(v.vencimento, p.vencimento)) <= 5 && Math.abs(v.valor - num(p.valor)) <= Math.max(1, num(p.valor) * 0.01));
+        const hit = info && Array.from(info.venc.values()).find(v => Math.abs(daysBetween(v.vencimento, p.vencimento)) <= 5 && Math.abs(v.valor - num(p.valor)) <= Math.max(1, num(p.valor) * 0.002));
         if (hit) return;
         out.push({ nf: n.numero, cliente: n.cliente, emissao: n.emissao, parcela: p.parcela + '/' + ps.length, vencimento: p.vencimento, valor: num(p.valor), situacao: p.vencimento < today ? 'Vencida, sem pagamento nos relatórios' : 'A vencer', comissao: rate == null ? null : num(p.valor) * rate });
       });
