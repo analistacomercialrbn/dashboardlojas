@@ -964,10 +964,11 @@ const PROJ={open:true,pending:new Map(),seq:0};
 try{localStorage.removeItem('projComAbertos');}catch{}
 function projLabel(){return PROJ.open?'ritmo de dias úteis · faturado + 95% dos pedidos em aberto':'pelo ritmo de dias úteis';}
 // Com a chave ligada, o aberto (já a 95%) conta como faturado e o ritmo de dias úteis vale sobre a soma.
-// Regra com a chave ligada: base = faturado + 95% em aberto; projeção = base ÷ dias úteis passados (contando hoje) × dias úteis do mês.
+// Regra com a chave ligada (definida pelo dono):
+// projeção = faturado ÷ dias úteis passados até o corte × dias úteis do mês + 95% dos pedidos em aberto.
+// O ritmo vale só para o faturado; o em aberto (já a 95%) entra somado, sem multiplicar.
 // Dias úteis: segunda a sexta, sem os feriados do calendário (em dezembro, só o dia 25).
-function projOpenFactor(cal){if(!cal)return null;const t=Number(cal.total),r=Number(cal.remainingToday);if(t>0&&Number.isFinite(r)&&t-r>0)return t/(t-r);return cal.factor??null;}
-function projOpenPace(base,cal){const f=projOpenFactor(cal);return f!=null&&Number.isFinite(Number(f))?base*Number(f):base;}
+function projOpenPace(revenue,open,cal){const f=cal?.factor;return (f!=null&&Number.isFinite(Number(f))?revenue*Number(f):revenue)+(Number(open)||0);}
 function projOpenByRca(filters){
   if(!state.worker)return Promise.resolve({byRca:new Map(),total:0});
   const requestId=++PROJ.seq;
@@ -978,7 +979,7 @@ async function projAdjustTeams(payload,filters){
   const cal=payload?.calendar;
   if(!PROJ.open||!cal||cal.closed||cal.future)return payload;
   const {byRca}=await projOpenByRca(filters);
-  return {...payload,calendar:{...cal,projOpen:true},rows:(payload.rows||[]).map(r=>{const open=byRca.get(String(r.code))||0,projected=projOpenPace((Number(r.revenue)||0)+open,cal);return {...r,open,projected,projectedAttainment:r.goals?.revenue?projected/r.goals.revenue*100:null};})};
+  return {...payload,calendar:{...cal,projOpen:true},rows:(payload.rows||[]).map(r=>{const open=byRca.get(String(r.code))||0,projected=projOpenPace(Number(r.revenue)||0,open,cal);return {...r,open,projected,projectedAttainment:r.goals?.revenue?projected/r.goals.revenue*100:null};})};
 }
 const COMPANY={payload:null,key:'',loadedAt:0,showMargin:false};
 try{COMPANY.showMargin=localStorage.getItem('companyShowMargin')==='1';}catch{}
@@ -1104,7 +1105,7 @@ function ovDrawChart(p,calendar){
   if(calendar&&calendar.factor&&calendar.factor>1){
     const m=Number(String(calendar.month||'').slice(5,7)),i=monthly.findIndex(x=>x.month===m);
     if(i>0&&calendar.projOpen){const withOpen=monthly[i].revenue+(Number(p.openAll)||0);sets.push({label:'Faturado + 95% em aberto',data:monthly.map((x,j)=>j===i?withOpen:j===i-1?x.revenue:null),borderColor:'#7f9bd0',backgroundColor:'#7f9bd0',borderDash:[6,4],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
-    if(i>0){const projected=calendar.projOpen?projOpenPace(monthly[i].revenue+(Number(p.openAll)||0),calendar):monthly[i].revenue*calendar.factor;sets.push({label:'Projeção',data:monthly.map((x,j)=>j===i?projected:j===i-1?x.revenue:null),borderColor:'#4a72d1',backgroundColor:'#4a72d1',borderDash:[2,6],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
+    if(i>0){const projected=calendar.projOpen?projOpenPace(monthly[i].revenue,p.openAll,calendar):monthly[i].revenue*calendar.factor;sets.push({label:'Projeção',data:monthly.map((x,j)=>j===i?projected:j===i-1?x.revenue:null),borderColor:'#4a72d1',backgroundColor:'#4a72d1',borderDash:[2,6],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
   }
   if(OV.chart){try{OV.chart.$motionCleanup?.();OV.chart.destroy();}catch{}state.charts=state.charts.filter(x=>x!==OV.chart);}
   const canvas=$('#overviewMonthly');if(!canvas)return;
@@ -1114,7 +1115,7 @@ function ovDrawChart(p,calendar){
 // Agrupamentos da tabela: % da meta conta TODO o faturamento do grupo (não só de quem tem meta).
 function ovGroupStats(rows,calendar){
   const goal=rows.reduce((s,r)=>s+(r.goals?.revenue>0?r.goals.revenue:0),0),actual=rows.reduce((s,r)=>s+(Number(r.revenue)||0),0);
-  const factor=calendar?.factor,projected=calendar?.projOpen?projOpenPace(actual+rows.reduce((s,r)=>s+(Number(r.open)||0),0),calendar):factor==null?null:actual*factor;
+  const factor=calendar?.factor,projected=calendar?.projOpen?projOpenPace(actual,rows.reduce((s,r)=>s+(Number(r.open)||0),0),calendar):factor==null?null:actual*factor;
   const ranked=teamsRanking(rows,'revenue'),tones={green:0,yellow:0,red:0,muted:0};ranked.forEach(r=>{tones[r.tone in tones?r.tone:'muted']++;});
   const openSum=calendar?.projOpen?rows.reduce((s,r)=>s+(Number(r.open)||0),0):null;
   return {count:rows.length,goal,actual,attainment:goal?actual/goal*100:null,projection:goal&&projected!=null?projected/goal*100:null,withOpen:goal&&openSum!=null?(actual+openSum)/goal*100:null,tones};
@@ -1141,7 +1142,7 @@ function ovApplyTeams(payload){
   const cal=payload?.calendar||null,setText=(s,t)=>{const el=$(s);if(el)el.textContent=t;};
   // Projeção e ritmo: os mesmos dias úteis (com feriados) da Visão equipes.
   let projection=null;
-  if(cal&&meta){projection=cal.closed?attainment:cal.projOpen?projOpenPace(revenue+(Number(p.openAll)||0),cal)/meta*100:cal.factor!=null?revenue*cal.factor/meta*100:null;}
+  if(cal&&meta){projection=cal.closed?attainment:cal.projOpen?projOpenPace(revenue,p.openAll,cal)/meta*100:cal.factor!=null?revenue*cal.factor/meta*100:null;}
   setText('#ovProj',cal?.future?'—':pct(projection));setText('#ovProjSub',cal?.closed?'mês encerrado':cal?.future?'mês futuro':projLabel());
   if(cal&&!cal.closed&&!cal.future&&cal.elapsed>0&&cal.remaining>0&&attainment!=null){
     setText('#ovPace',pct(attainment/cal.elapsed).replace('%','%/dia'));
