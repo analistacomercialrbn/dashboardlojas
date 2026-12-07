@@ -364,16 +364,18 @@
 
   /* ───────── encaixe no menu inicial (sem alterar o resto do sistema) ───────── */
   const baseShow = showModules, baseOpen = openModule;
-  showModules = function () {
-    const r = baseShow.apply(this, arguments);
+  // O arquivo pode chegar depois que a tela de áreas já foi montada: o cartão entra também nesse caso.
+  function addCard() {
     try {
       if (state.user && state.user.perfil === 'ADMIN' && !qs('#openRepresentation') && qs('.module-cards')) {
         qs('.module-cards').insertAdjacentHTML('beforeend', `<button class="module-card admin-module" id="openRepresentation"><span class="module-card-icon">${moduleIcon('M4 7h16v12H4zM8 7V4h8v3M4 12h16M12 11v3')}</span><small>COMISSÕES DE REPRESENTAÇÃO</small><h2>Representação</h2><p>Notas da De Heus, conferência das comissões, parcelas a receber e divisão entre RCAs.</p><span class="module-card-link">Abrir Representação →</span></button>`);
         qs('#openRepresentation').onclick = () => openModule('representation');
       }
     } catch (e) { console.warn('Representação: cartão não inserido.', e); }
-    return r;
-  };
+  }
+  showModules = function () { const r = baseShow.apply(this, arguments); addCard(); return r; };
+  if (state.module === 'hub') addCard();
+  // Login concluído depois que o arquivo chegou também passa pelo showModules acima.
   openModule = async function (which) {
     if (which !== 'representation') return baseOpen.apply(this, arguments);
     if (!state.user || state.user.perfil !== 'ADMIN') { alert('Seu usuário não tem acesso a esta área.'); return; }
