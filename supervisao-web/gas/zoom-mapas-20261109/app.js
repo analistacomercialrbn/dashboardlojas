@@ -1010,9 +1010,9 @@ function ovEnsureTopTools(){
   $('#companyShowMargin').onchange=e=>{COMPANY.showMargin=e.target.checked;try{localStorage.setItem('companyShowMargin',e.target.checked?'1':'0');}catch{}if(OV.p)renderOverview(OV.p);};
 }
 
-function ovBar(attainment,projection,cls=''){
+function ovBar(attainment,projection,cls='',withOpen=null){
   const scale=Math.max(100,Math.min(150,projection||0,150),attainment||0),w=v=>v==null?0:Math.max(0,Math.min(100,v/scale*100));
-  return `<div class="ov-bar ${cls} tone-${ovTone(projection??attainment)}" aria-hidden="true"><i class="ov-bar-proj" style="width:${w(projection)}%"></i><i class="ov-bar-real" style="width:${w(attainment)}%"></i><span class="ov-bar-goal" style="left:${w(100)}%"></span></div>`;
+  return `<div class="ov-bar ${cls} tone-${ovTone(projection??attainment)}" aria-hidden="true"><i class="ov-bar-proj" style="width:${w(projection)}%"></i>${withOpen!=null?`<i class="ov-bar-open" style="width:${w(withOpen)}%"></i>`:''}<i class="ov-bar-real" style="width:${w(attainment)}%"></i><span class="ov-bar-goal" style="left:${w(100)}%"></span></div>`;
 }
 
 function renderOverview(p){
@@ -1046,7 +1046,7 @@ function renderOverview(p){
       </div>
     </div>
     <div class="ov-hero-bar"><div id="ovHeroBar">${ovBar(attainment,null,'is-hero')}</div>
-      <div class="ov-hero-legend"><span><i class="k-real"></i>Faturado</span><span><i class="k-proj"></i>Projeção</span><span><i class="k-goal"></i>Meta</span>
+      <div class="ov-hero-legend"><span><i class="k-real"></i>Faturado</span><span id="ovLegendOpen" hidden><i class="k-open"></i>+ Em aberto (95%)</span><span><i class="k-proj"></i><b id="ovLegendProj" style="font-weight:inherit">Projeção</b></span><span><i class="k-goal"></i>Meta</span>
         <span class="ov-chips">${c?ovChip(c.lastYearGrowth,'vs '+c.lastYearLabel.toLowerCase()+' ('+money(c.lastYear,true)+')'):''}${c&&c.previous!=null?ovChip(c.previousGrowth,'vs '+c.previousLabel.toLowerCase()+(c.partial?' até dia '+c.limitDay:'')+' ('+money(c.previous,true)+')'):''}</span></div>
     </div>
   </section>
@@ -1111,7 +1111,8 @@ function ovGroupStats(rows,calendar){
   const goal=rows.reduce((s,r)=>s+(r.goals?.revenue>0?r.goals.revenue:0),0),actual=rows.reduce((s,r)=>s+(Number(r.revenue)||0),0);
   const factor=calendar?.factor,projected=calendar?.projOpen?projOpenPace(actual+rows.reduce((s,r)=>s+(Number(r.open)||0),0),factor):factor==null?null:actual*factor;
   const ranked=teamsRanking(rows,'revenue'),tones={green:0,yellow:0,red:0,muted:0};ranked.forEach(r=>{tones[r.tone in tones?r.tone:'muted']++;});
-  return {count:rows.length,goal,actual,attainment:goal?actual/goal*100:null,projection:goal&&projected!=null?projected/goal*100:null,tones};
+  const openSum=calendar?.projOpen?rows.reduce((s,r)=>s+(Number(r.open)||0),0):null;
+  return {count:rows.length,goal,actual,attainment:goal?actual/goal*100:null,projection:goal&&projected!=null?projected/goal*100:null,withOpen:goal&&openSum!=null?(actual+openSum)/goal*100:null,tones};
 }
 function ovTones(t){return `<span class="ov-tones" title="no ritmo · perto · abaixo · sem meta"><b class="g">${integer(t.green)}</b> · <b class="y">${integer(t.yellow)}</b> · <b class="r">${integer(t.red)}</b> · <b class="m">${integer(t.muted)}</b></span>`;}
 
@@ -1141,7 +1142,9 @@ function ovApplyTeams(payload){
     setText('#ovPace',pct(attainment/cal.elapsed).replace('%','%/dia'));
     setText('#ovPaceSub',attainment>=100?'meta já batida':'precisa de '+pct((100-attainment)/cal.remaining).replace('%','%/dia'));
   }else{setText('#ovPace','—');setText('#ovPaceSub',cal?.closed?'mês encerrado':'escolha um mês em andamento');}
-  const bar=$('#ovHeroBar');if(bar)bar.innerHTML=ovBar(attainment,projection,'is-hero');
+  const openOn=!!(cal&&cal.projOpen&&meta),withOpen=openOn?(revenue+(Number(p.openAll)||0))/meta*100:null;
+  const bar=$('#ovHeroBar');if(bar)bar.innerHTML=ovBar(attainment,projection,'is-hero',withOpen);
+  {const lo=$('#ovLegendOpen');if(lo)lo.hidden=!openOn;const lp=$('#ovLegendProj');if(lp)lp.textContent=openOn?'Projeção pelo ritmo':'Projeção';}
   setText('#ovDays',cal&&!cal.closed&&!cal.future?integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês':cal?.closed?'mês encerrado':'');
   {const d=cal&&!cal.closed&&!cal.future?integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês':cal?.closed?'mês encerrado':'';setText('#ovDaysHero',d?' · '+d:'');}
   if(cal)ovDrawChart(p,cal);
@@ -1152,7 +1155,7 @@ function ovApplyTeams(payload){
   const rows=(payload.rows||[]).filter(r=>r.active===true),total=ovGroupStats(rows,cal);
   const teams=['other','health'].map(key=>({label:teamsGroupLabel(key),rows:rows.filter(r=>(r.teamGroup||'other')===key),m:payload.teamSummary?.[key]})).filter(t=>t.rows.length);
   const sups=[...new Set(rows.map(r=>r.supervisor||'Sem supervisor'))].map(name=>({label:name,rows:rows.filter(r=>(r.supervisor||'Sem supervisor')===name),m:(payload.supervisorSummary||[]).find(s=>s.name===name)}));
-  const line=g=>{const s=ovGroupStats(g.rows,cal);return {s,html:`<tr><td><b>${esc(g.label)}</b><br><span class="ov-s">${integer(s.count)} ${s.count===1?'RCA':'RCAs'}</span></td><td class="bar">${ovBar(s.attainment,s.projection)}</td><td>${pct(s.attainment)}</td><td><b>${pct(s.projection)}</b></td><td>${g.m?integer(g.m.clients):'—'}</td><td>${g.m?.mix!=null?dec(g.m.mix):'—'}</td><td>${g.m?.ticket!=null?money(g.m.ticket,true):'—'}</td>${showMargin?`<td>${g.m?.margin!=null?pct(g.m.margin):'—'}</td>`:''}<td>${ovTones(s.tones)}</td></tr>`};};
+  const line=g=>{const s=ovGroupStats(g.rows,cal);return {s,html:`<tr><td><b>${esc(g.label)}</b><br><span class="ov-s">${integer(s.count)} ${s.count===1?'RCA':'RCAs'}</span></td><td class="bar">${ovBar(s.attainment,s.projection,'',s.withOpen)}</td><td>${pct(s.attainment)}</td><td><b>${pct(s.projection)}</b></td><td>${g.m?integer(g.m.clients):'—'}</td><td>${g.m?.mix!=null?dec(g.m.mix):'—'}</td><td>${g.m?.ticket!=null?money(g.m.ticket,true):'—'}</td>${showMargin?`<td>${g.m?.margin!=null?pct(g.m.margin):'—'}</td>`:''}<td>${ovTones(s.tones)}</td></tr>`};};
   const supLines=sups.map(line).sort((a,b)=>(b.s.projection??-1)-(a.s.projection??-1));
   const cols=showMargin?9:8,t=total.tones,n=Math.max(1,total.count);
   host.innerHTML=`<div class="ov-head"><p class="ov-k">RCAs no ritmo da meta · ${integer(total.count)} RCAs</p><p class="ov-s">projeção ≥ 100% da meta</p></div>
