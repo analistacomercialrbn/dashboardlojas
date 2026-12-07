@@ -488,6 +488,7 @@ function dashboardAction_(user, action, payload) {
     if(action==='portfolioClients')return portfolioClients_(user);
     if(action==='teamsView')return teamsView_(user,payload);
     if(action==='productsView')return productsView_(user,payload);
+    if(action==='productSuppliers')return {ok:true,catalog:productsSuppliers_(SCRIPT_PROPS.getProperty('SNAPSHOT_UPDATED_AT')||'')};
     if(action==='ibgeHerd')return ibgeHerd_(user);
     if(action==='metasContext')return metasContext_(user,payload);
     if(action==='createIndicatorGoalsTab')return createIndicatorGoalsTab_(user);
@@ -5391,6 +5392,9 @@ function teamsView_(user,payload) {
   const month=year+'-'+String(monthNumber).padStart(2,'0'),today=centralToday_('America/Fortaleza');
   const aux=readAuxiliary_(),reference=teamsReference_(month),departments=teamsList_(f.department),supervisors=teamsList_(f.supervisor),sellers=teamsList_(f.rca);
   const ufs=teamsList_(f.uf).map(norm_),city=teamsList_(f.city).map(norm_),region=teamsList_(f.region).map(norm_);
+  // Filtro de fornecedor: só as vendas dos produtos desse fornecedor. Não existe meta por fornecedor, então a meta fica em branco.
+  const supplierNames=teamsList_(f.supplier).map(norm_);
+  const supplierProducts=supplierNames.length?new Set(productsSuppliers_(SCRIPT_PROPS.getProperty('SNAPSHOT_UPDATED_AT')||'').filter(([p,s])=>supplierNames.includes(norm_(s))).map(([p])=>String(p))):null;
   // teamGroup 'all' = empresa toda (resumo da Visão geral), com as mesmas regras do ranking.
   const group=f.teamGroup==='health'?'health':f.teamGroup==='all'?'all':'other',groups=teamsGroupMap_(aux);
   const catalog=new Map(aux.rcas.map(rca=>[String(rca.code),rca]));
@@ -5421,6 +5425,7 @@ function teamsView_(user,payload) {
     if(!sellerAllowed(rca))continue;
     if(departments.length&&!departments.includes(sale.department)||ufs.length&&!ufs.includes(sale.uf)||city.length&&!city.includes(norm_(sale.city)))continue;
     if(region.length&&!region.includes(norm_(aux.routeMap.get(rca+'|'+norm_(sale.city))||'')))continue;
+    if(supplierProducts&&!supplierProducts.has(String(sale.product)))continue;
     teamsAddSale_(buckets.get(String(rca)),sale);teamsAddSale_(overall,sale);
     if(group==='all'){
       const sup=String(catalog.get(String(rca))?.supervisor||'Sem supervisor'),team=groups.get(String(rca))||'other';
@@ -5433,7 +5438,7 @@ function teamsView_(user,payload) {
     const person=catalog.get(code)||{},actual=teamsMetrics_(bucket,canMargin);
     const values=aux.goals.filter(goal=>goal.monthKey===month&&String(goal.rca)===code&&(!departments.length||departments.includes(goal.department)));
     const revenueGoal=values.length?values.reduce((sum,goal)=>sum+goal.value,0):null;
-    const goals={revenue:revenueGoal>0?revenueGoal:null,clients:null,mix:null,margin:null,ticket:null};
+    const goals={revenue:revenueGoal>0&&!supplierProducts?revenueGoal:null,clients:null,mix:null,margin:null,ticket:null};
     for(const indicator of ['clients','mix','margin','ticket']){
       const goalsInScope=reference.goals.filter(goal=>String(goal.rca)===code&&goal.indicator===indicator&&
         (departments.length?departments.length===1&&departments.includes(goal.department):!goal.department));

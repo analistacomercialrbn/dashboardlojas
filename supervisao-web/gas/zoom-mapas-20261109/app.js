@@ -265,7 +265,7 @@ function bindShell(){
   });
   $('#clearFilters').addEventListener('click',()=>{
     const latest=latestYearMonth(state.dimensions?.latest);
-    state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.year),month:String(latest.month),supervisor:[],rca:[],department:[]};
+    state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.year),month:String(latest.month),supervisor:[],rca:[],department:[],supplier:[]};
     state.selectedOrderStatus='';state.selectedOrderClient='';state.selectedOrderKey='';state.orderClientQuery='';
     syncUiFromFilters(); queryPage();
   });
@@ -347,6 +347,7 @@ function initData(force=false,{preserveFilters=false,background=false,preferFres
       const retainedFilters=preserveFilters?{...state.filters}:null;
       state.dimensions=m.dimensions;
       setupFilters();
+      loadSuppliers();
       if(retainedFilters){state.filters=retainedFilters;syncUiFromFilters();}
       state.loadingData=false;
       state.serverUpdatedAt=m.serverUpdatedAt||null;
@@ -585,7 +586,8 @@ function syncFiltersFromUi(){
     month:$('#filterMonth').value,
     supervisor:selectedMulti('filterSupervisor'),
     rca:selectedMulti('filterRca'),
-    department:selectedMulti('filterDepartment')
+    department:selectedMulti('filterDepartment'),
+    supplier:selectedMulti('filterSupplier')
   };
   updateAdvancedFilterCount();
 }
@@ -596,11 +598,15 @@ function syncUiFromFilters(){
   const d=state.dimensions||{};
   fillMultiSelect($('#filterSupervisor'),(d.supervisors||[]).map(x=>({value:String(x),label:String(x)})),state.filters.supervisor,()=>handleMultiChange('filterSupervisor'));
   fillMultiSelect($('#filterDepartment'),(d.departments||[]).map(x=>({value:String(x),label:String(x)})),state.filters.department,()=>handleMultiChange('filterDepartment'));
+  fillSupplierFilter();
   refreshRcaOptions();
   updateAdvancedFilterCount();
 }
+// Fornecedores: o Apps Script devolve produto → fornecedor; a lista do filtro sai daí e o processamento usa o mesmo catálogo.
+function fillSupplierFilter(){const el=$('#filterSupplier');if(!el)return;state.filters.supplier=normalizeMulti(state.filters.supplier);const opts=(state.supplierOptions||[]).map(x=>({value:x,label:x}));if(!opts.length&&state.filters.supplier.length)opts.push(...state.filters.supplier.map(x=>({value:x,label:x})));fillMultiSelect(el,opts,state.filters.supplier,()=>handleMultiChange('filterSupplier'));}
+async function loadSuppliers(){if(state.supplierCatalog){state.worker?.postMessage({type:'suppliers',catalog:state.supplierCatalog});return;}if(state.supplierLoading)return;state.supplierLoading=true;try{const r=await api('/api/productSuppliers');state.supplierCatalog=r.catalog||[];state.supplierOptions=[...new Set(state.supplierCatalog.map(x=>String(x[1]||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));state.worker?.postMessage({type:'suppliers',catalog:state.supplierCatalog});fillSupplierFilter();if(normalizeMulti(state.filters.supplier).length)queryPage();}catch(e){console.warn('Fornecedores indisponíveis:',e?.message||e);}finally{state.supplierLoading=false;}}
 function updateAdvancedFilterCount(){
-  const total=normalizeMulti(state.filters.supervisor).length+normalizeMulti(state.filters.rca).length+normalizeMulti(state.filters.department).length;
+  const total=normalizeMulti(state.filters.supervisor).length+normalizeMulti(state.filters.rca).length+normalizeMulti(state.filters.department).length+normalizeMulti(state.filters.supplier).length;
   const badge=$('#advancedFilterCount');
   if(!badge)return;
   badge.textContent=total?String(total):'';
@@ -729,7 +735,9 @@ function teamsValue(value,indicator){
 }
 
 function teamsRanking(rows,indicator){
-  const score=row=>indicator==='revenue'?row.projectedAttainment:row[indicator];
+  // Com fornecedor escolhido não existe meta: o ranking de faturamento ordena pelo valor vendido do fornecedor.
+  const bySupplier=normalizeMulti(state.filters.supplier).length>0;
+  const score=row=>indicator==='revenue'?(row.projectedAttainment??(bySupplier?row.revenue:null)):row[indicator];
   const list=rows.map(row=>({...row,score:score(row)})).sort((a,b)=>{
     if(a.score==null&&b.score!=null)return 1;
     if(a.score!=null&&b.score==null)return -1;
@@ -741,7 +749,7 @@ function teamsRanking(rows,indicator){
     if(row.score!=null&&row.score!==lastScore){rank=index+1;lastScore=row.score;}
     const goal=row.goals?.[indicator];
     const ratio=indicator==='revenue'?row.projectedAttainment:goal&&row[indicator]!=null?row[indicator]/goal*100:null;
-    let tone='muted',status=indicator==='revenue'?'Sem meta cadastrada':'Sem faturamento';
+    let tone='muted',status=indicator==='revenue'?(bySupplier?'Fornecedor sem meta':'Sem meta cadastrada'):'Sem faturamento';
     if(row.score!=null){
       if(ratio!=null){tone=ratio>=100?'green':ratio>=90?'yellow':'red';status=tone==='green'?'Meta alcançada':tone==='yellow'?'Perto da meta':'Abaixo da meta';
         if(indicator==='revenue')status=tone==='green'?'Projeção ≥ 100%':tone==='yellow'?'Projeção de 90% a 99,9%':'Projeção < 90%';
@@ -847,7 +855,7 @@ function tvBar(row,model,scale){
   const actual=model.revenue?row.attainment:row[model.indicator];
   return `<div class="tv-bar tone-${row.tone}" aria-hidden="true">${model.revenue?`<i class="p" style="width:${w(row.projectedAttainment)}%"></i>`:''}<i class="a" style="width:${w(actual)}%"></i>${goal?`<span class="g" style="left:${w(goal)}%"></span>`:''}</div>`;
 }
-function tvMain(row,model){return model.revenue?pct(row.projectedAttainment):teamsValue(row[model.indicator],model.indicator);}
+function tvMain(row,model){return model.revenue?(row.projectedAttainment==null&&normalizeMulti(state.filters.supplier).length?money(row.revenue,true):pct(row.projectedAttainment)):teamsValue(row[model.indicator],model.indicator);}
 function tvDetail(row,model){
   if(model.revenue)return row.goals?.revenue?'Faturado '+pct(row.attainment)+' da meta':'sem meta';
   const goal=row.goals?.[model.indicator];return goal?'Meta '+teamsValue(goal,model.indicator)+' · '+pct(row.ratio)+' atingido':'';
@@ -878,7 +886,7 @@ function renderTeams(payload){
     :{green:'grupo de cima',yellow:'grupo do meio',red:'grupo de baixo',muted:'sem resultado'};
   const outSups=normalizeMulti(state.filters.supervisor).length?[]:(payload.supervisorOptions||[]).filter(o=>tvDefaultOut(o.name)).map(o=>o.name);
   const scopeParts=['Supervisão: '+tvSupervisorSummary(payload.supervisorOptions||[])];
-  for(const [key,name] of [['rca','RCA'],['department','Departamento'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scopeParts.push(name+': '+v.join(', '));}
+  for(const [key,name] of [['rca','RCA'],['department','Departamento'],['supplier','Fornecedor'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scopeParts.push(name+': '+v.join(', '));}
   const top=eligible.slice(0,3),rest=ranked.filter(r=>!top.includes(r)),scale=tvScale(model);
   const medals=['gold','silver','bronze'];
   const facts=revenue?[['Da meta',pct(attainment),'faturado de '+integer(withGoal.length)+' RCAs com meta'],['Projeção',pct(projection),cal.closed?'mês encerrado':projLabel()]]
@@ -927,7 +935,7 @@ function teamsScopeText(model){
   const filters=model.filters,parts=[teamsGroupLabel(model.group)];
   const supervisors=normalizeMulti(filters.supervisor);
   parts.push('Supervisões: '+(supervisors.length?supervisors.join(', '):'todas'));
-  for(const [key,label] of [['rca','RCA'],['department','Departamento'],['uf','UF'],['region','Região'],['city','Cidade']]){
+  for(const [key,label] of [['rca','RCA'],['department','Departamento'],['supplier','Fornecedor'],['uf','UF'],['region','Região'],['city','Cidade']]){
     const values=normalizeMulti(filters[key]);if(values.length)parts.push(label+': '+values.join(', '));
   }
   if(model.search)parts.push('Busca: '+model.search);
@@ -1264,7 +1272,7 @@ function renderCarteira(p){
   const checked=name=>selected.length?selected.includes(name):!tvDefaultOut(name);
   const sup=options.length?`<details class="tv-sup" id="tvSupervisors"><summary>Supervisão: ${esc(tvSupervisorSummary(options))} <span aria-hidden="true">▾</span></summary><div class="tv-sup-menu"><fieldset><legend class="sr-only">Supervisões</legend>${options.map(o=>`<label><input type="checkbox" data-teams-supervisor="${esc(o.name)}" ${checked(o.name)?'checked':''}><span>${esc(o.name)}</span><small>${integer(o.count)} ativos</small></label>`).join('')}</fieldset><div class="tv-sup-actions"><button type="button" id="teamsSelectAll">Marcar todas</button><button type="button" id="teamsClearSupervisors">Limpar</button><span id="teamsSelectionNote" aria-live="polite"></span><button type="button" class="primary" id="teamsApplySupervisors">Aplicar</button></div></div></details>`:'';
   const scope=['Supervisão: '+tvSupervisorSummary(options)];
-  for(const [key,name] of [['rca','RCA'],['department','Departamento'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scope.push(name+': '+v.join(', '));}
+  for(const [key,name] of [['rca','RCA'],['department','Departamento'],['supplier','Fornecedor'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scope.push(name+': '+v.join(', '));}
   const conc=ex.concentration;
   $('#content').innerHTML=`<div class="tv-toolbar">${sup}<span class="ov-s ct-scope">${esc(scope.slice(1).join(' · '))}</span></div>
   <section class="ov-hero ct-hero" aria-label="Carteira">
