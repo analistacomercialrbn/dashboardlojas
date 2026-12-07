@@ -2767,7 +2767,7 @@ async function metasV2(f,ctx){
     const revenue=sum('revenue'),clients=sum('clients'),pairs=sum('pairs'),active=sum('active'),bought=sum('bought'),profit=sum('profit'),base=sum('base'),meta=parts.some(p=>p.meta>0)?sum('meta'):null;
     return {name,...extra,raw:{revenue,clients,pairs,active,bought,profit,base},
       values:{revenue,clients,coverage:active?bought/active*100:null,mix:clients?pairs/clients:null,margin:canMargin&&base>0?profit/base*100:null,ticket:clients?revenue/clients:null},
-      goals:{revenue:meta},projected:{revenue:projOpen?revenue+sum('open'):factor!=null?revenue*factor:null}};
+      goals:{revenue:meta},projected:{revenue:projOpen?(revenue+sum('open'))*(factor!=null?factor:1):factor!=null?revenue*factor:null}};
   };
   const rows=team.map(r=>{const g=mon.get(r.code),cv=cover.get(r.code),mg=marginBy.get(r.code)||{profit:0,base:0};
     const part={open:openBy.get(String(r.code))||0,revenue:g.revenue,clients:g.clients.size,pairs:g.pairs.size,active:cv.active,bought:cv.bought,profit:mg.profit,base:mg.base,meta:metaBy.get(r.code)||0};
@@ -2789,7 +2789,7 @@ async function metasV2(f,ctx){
   const curInAcc=goalMonths.includes(lm)&&y===ly,curRev=curInAcc?monthRev(lm):0,curFactor=curInAcc?(ctx.calendarCurrent?.factor??(m===lm?factor:null)):null;
   const curLive=curInAcc&&live(ly,lm);
   const openNow=f.projOpen&&curLive?[...openBy.values()].reduce((a,b)=>a+b,0):0;
-  const accProj=curLive&&f.projOpen?accRev+openNow:curInAcc&&curFactor!=null?accRev-curRev+curRev*curFactor:null;
+  const accProj=curLive&&f.projOpen?accRev-curRev+(curRev+openNow)*(curFactor!=null?curFactor:1):curInAcc&&curFactor!=null?accRev-curRev+curRev*curFactor:null;
   const groupAcc=(keysOf,metaMap,revOf)=>keysOf.map(k=>{const meta=goalMonths.reduce((a,mm)=>a+(metaMap.get(k+'|'+mm)||0),0),rev=goalMonths.reduce((a,mm)=>a+revOf(k,mm),0);return {name:k,meta:meta||null,revenue:rev,attainment:meta?rev/meta*100:null,missing:meta?Math.max(0,meta-rev):null};});
   const supAcc=[...new Set(team.map(r=>r.supervisor||'Sem supervisor'))].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(name=>{const list=team.filter(r=>(r.supervisor||'Sem supervisor')===name);const meta=goalMonths.reduce((a,mm)=>a+list.reduce((b,r)=>b+(metaRcaYear.get(r.code+'|'+mm)||0),0),0),rev=goalMonths.reduce((a,mm)=>a+list.reduce((b,r)=>b+(yearRev.get(r.code+'|'+mm)||0),0),0);return {name,meta:meta||null,revenue:rev,attainment:meta?rev/meta*100:null,missing:meta?Math.max(0,meta-rev):null};});
   const depNames=[...new Set([...metaDepYear.keys(),...depYear.keys()].map(k=>k.split('|')[0]))];
