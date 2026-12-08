@@ -1399,6 +1399,9 @@ body.ct-page .filter-group.period{display:none!important}
 .mp-table th button.ct-sort{all:unset;cursor:pointer;font:inherit;white-space:nowrap}
 .mp-table th button.ct-sort.on{color:#14275c;text-decoration:underline}
 .mp-ranking,.mp-rca{min-width:900px}
+.mp-mdep{display:flex;flex-direction:column;gap:12px}.mp-mdep-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.mp-mdep-tools select{border:1px solid #cfd9e6;border-radius:8px;padding:7px 9px;font:inherit;font-size:13px;background:#fff;max-width:100%}
+.mp-mdep details{border:1px solid #e3e9f2;border-radius:12px;background:#fff}.mp-mdep summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:12px 14px;font-size:13px;color:#24354d;list-style:none}.mp-mdep summary::-webkit-details-marker{display:none}.mp-mdep summary b{font-size:14px;color:#1d2a68}.mp-mdep summary::before{content:'▸';color:#7d8ba0}.mp-mdep details[open] summary::before{content:'▾'}.mp-mdep summary span{color:#6b7c93;font-size:12px}
+.mp-mdep .ov-table-wrap{margin:0 10px 10px}.mp-mtable{min-width:720px}.mp-mbar{display:flex;align-items:center;gap:8px;justify-content:flex-end}.mp-mbar i{display:block;height:6px;border-radius:4px;background:#25836D;min-width:2px}.mp-mbar i.low{background:#c0504d}.mp-mtag{font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;white-space:nowrap}.mp-mtag.top{background:#e3f4e8;color:#1d6b38}.mp-mtag.bot{background:#fde4e1;color:#9a2318}
 .mp-var{font-weight:700;font-size:12px;white-space:nowrap}.mp-var.up{color:#1f8a5b}.mp-var.down{color:#c2453f}
 .mp-search{min-height:34px;border:1px solid #d5dbe6;border-radius:8px;padding:6px 10px;font-size:13px;min-width:220px}
 .mp-moves{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
@@ -3137,7 +3140,7 @@ async function produtosV2(f){
   const total=list.reduce((a,p)=>a+p.revenue,0);let acc=0,to80=0;
   for(const p of list){const share=total?acc/total:1;p.abc=share<0.8?'A':share<0.95?'B':'C';acc+=p.revenue;if(p.abc==='A')to80++;}
   const pairsOfClients=[...clientsAll.values()].reduce((a,s)=>a+s.size,0);
-  const ranking=list.map(p=>{const g=finProd.get(p.code),prev=prevByProd.get(p.code)||0;return {code:p.code,name:p.name,department:[...p.deps].sort((a,b)=>b[1]-a[1])[0]?.[0]||'',supplier:supName(p.code),abc:p.abc,revenue:p.revenue,qty:g?g.qty:null,margin:marginOf(g),clients:p.clients.size,previous:prev,change:p.revenue-prev,growth:growth(p.revenue,prev)};});
+  const ranking=list.map(p=>{const g=finProd.get(p.code),prev=prevByProd.get(p.code)||0;return {code:p.code,name:p.name,department:[...p.deps].sort((a,b)=>b[1]-a[1])[0]?.[0]||'',supplier:supName(p.code),abc:p.abc,revenue:p.revenue,qty:g?g.qty:null,margin:marginOf(g),profit:canMargin&&g&&g.base>0?g.profit:null,clients:p.clients.size,previous:prev,change:p.revenue-prev,growth:growth(p.revenue,prev)};});
   const margin=marginOf(finTotal);
   // Departamentos e fornecedores.
   const groupTable=(keyOf,finMap)=>{
@@ -3309,6 +3312,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@7abeaaae7282d9ad0b121d5741e0ff99969d7eb4/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-49qlndnC5fQL4yZZtUnOPGiYsP/3haMPNrhUdA3+Sn4mAeJq0gDF5fd4JVdjztpi" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@7f34d21072dd7fbda5cd8c602d0e31226f569a04/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-Xrfw9mps0HIy4USgX9rf9DHiVbWARNmifL/7YskPiHsw547Ncc1EFaZYFIUbCep2" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>

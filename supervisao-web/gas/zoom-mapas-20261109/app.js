@@ -1436,6 +1436,7 @@ function renderProdutos(p){
   <section class="ov-card mp-groups"><div class="ov-head"><nav class="ct-tabs" aria-label="Agrupar por"><button type="button" data-mp-tab="departments" aria-pressed="${MP.tab==='departments'}">Departamentos</button><button type="button" data-mp-tab="suppliers" aria-pressed="${MP.tab==='suppliers'}">Fornecedores</button></nav><p class="ov-s">variação ${esc(cmp)} · desconto médio = desconto ÷ (faturamento + desconto)</p></div><div class="ov-table-wrap" id="mpGroups"></div></section>
   <section class="ov-card mp-rank"><div class="ov-head"><p class="ov-k">Ranking de produtos</p><input id="mpSearch" class="mp-search" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></div><div class="ov-table-wrap" id="mpRanking"></div><div id="mpRankMore"></div></section>
   <section class="mp-moves" id="mpMoves"></section>
+  ${canMargin?'<section class="ov-card mp-mdep" id="mpMarginDept"></section>':''}
   ${canMargin?'<section class="ov-card mp-matrix" id="mpMatrix"></section>':''}
   <section class="ov-card mp-rcas"><div class="ov-head"><p class="ov-k">Por RCA</p><p class="ov-s">sem Cecé e sem RCAs fora da equipe · penetração = % dos clientes ativos do RCA (comprou nos últimos 89 dias) que compraram o departamento no mês</p></div><div class="ov-table-wrap" id="mpRcas"></div></section>
   <section class="ov-card mp-cross" id="mpCross"></section>
@@ -1443,7 +1444,7 @@ function renderProdutos(p){
   bindTeamsSupervisors();mpBindDepartments();
   $$('[data-mp-tab]').forEach(b=>b.onclick=()=>{MP.tab=b.dataset.mpTab;$$('[data-mp-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));mpDrawGroups();});
   $('#mpSearch').value=MP.query;$('#mpSearch').oninput=e=>{MP.query=e.target.value;mpDrawRanking();};
-  mpDrawGroups();mpDrawRanking();mpDrawMoves();mpDrawMatrix();mpDrawRcas();mpDrawCross();
+  mpDrawGroups();mpDrawRanking();mpDrawMarginDept();mpDrawMoves();mpDrawMatrix();mpDrawRcas();mpDrawCross();
 }
 function mpBindDepartments(){
   const options=$$('[data-mp-department]');if(!options.length)return;
@@ -1475,6 +1476,67 @@ function mpDrawRanking(){
   $('#mpRankMore').innerHTML=rows.length>20?`<button type="button" class="pd-more" id="mpAll">${MP.all?'Mostrar só os 20 primeiros':'Ver todos os '+integer(rows.length)+' produtos'}</button>`:'';
   const all=$('#mpAll');if(all)all.onclick=()=>{MP.all=!MP.all;mpDrawRanking();};
   $$('[data-mp-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.mpSort;if(MP.sort===k)MP.dir*=-1;else{MP.sort=k;MP.dir=['name','department','supplier','abc'].includes(k)?1:-1;}mpDrawRanking();});
+}
+// Gera um arquivo Excel (.xlsx) de verdade no navegador, sem bibliotecas externas.
+// sheets: [{name, widths:[...], rows:[[célula]]}] · célula: texto, número ou {v, s} (s: 1 cabeçalho, 2 dinheiro, 3 porcentagem, 4 inteiro).
+function xlsxBlob(sheets){
+  const enc=new TextEncoder(),X=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
+  const col=i=>{let n='';i++;while(i>0){const m=(i-1)%26;n=String.fromCharCode(65+m)+n;i=Math.floor((i-1)/26);}return n;};
+  const used=new Set(),sname=n=>{let b=String(n||'Planilha').replace(/[\[\]:*?\/\\]/g,' ').trim().slice(0,31)||'Planilha',x=b,k=2;while(used.has(x.toLowerCase()))x=b.slice(0,28)+' '+k++;used.add(x.toLowerCase());return x;};
+  const files={};
+  const names=sheets.map(sh=>sname(sh.name));
+  sheets.forEach((sh,si)=>{
+    const rows=sh.rows.map((r,ri)=>`<row r="${ri+1}">${r.map((c,ci)=>{const o=c!==null&&typeof c==='object'?c:{v:c};const ref=col(ci)+(ri+1),st=o.s?` s="${o.s}"`:'';
+      if(typeof o.v==='number'&&isFinite(o.v))return `<c r="${ref}"${st}><v>${o.v}</v></c>`;if(o.v==null||o.v==='')return o.s?`<c r="${ref}"${st}/>`:'';return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${X(o.v)}</t></is></c>`;}).join('')}</row>`).join('');
+    const cols=(sh.widths||[]).length?`<cols>${sh.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols>`:'';
+    files[`xl/worksheets/sheet${si+1}.xml`]=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${rows}</sheetData>${sh.rows.length>1&&sh.rows[0].length?`<autoFilter ref="A1:${col(sh.rows[0].length-1)}${sh.rows.length}"/>`:''}</worksheet>`;
+  });
+  files['[Content_Types].xml']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
+  files['_rels/.rels']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  files['xl/workbook.xml']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n,i)=>`<sheet name="${X(n)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`;
+  files['xl/_rels/workbook.xml.rels']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  files['xl/styles.xml']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;R$&quot; #,##0.00"/><numFmt numFmtId="165" formatCode="0.0%"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1D2A68"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  // ZIP sem compressão
+  const crcT=xlsxBlob.t||(xlsxBlob.t=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})());
+  const crc=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+  const parts=[],central=[];let off=0;
+  Object.keys(files).forEach(name=>{const nb=enc.encode(name),data=enc.encode(files[name]),c=crc(data);
+    const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint32(14,c,true);lh.setUint32(18,data.length,true);lh.setUint32(22,data.length,true);lh.setUint16(26,nb.length,true);
+    parts.push(new Uint8Array(lh.buffer),nb,data);
+    const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint32(16,c,true);ch.setUint32(20,data.length,true);ch.setUint32(24,data.length,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+    central.push(new Uint8Array(ch.buffer),nb);off+=30+nb.length+data.length;});
+  const csize=central.reduce((a,b)=>a+b.length,0),end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,Object.keys(files).length,true);end.setUint16(10,Object.keys(files).length,true);end.setUint32(12,csize,true);end.setUint32(16,off,true);
+  return new Blob([...parts,...central,new Uint8Array(end.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function downloadBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+// Margem por departamento: em cada departamento, os produtos da maior para a menor margem (para posicionamento).
+function mpDrawMarginDept(){
+  const ex=MP.p?.extras,host=$('#mpMarginDept');if(!ex||!host||!ex.canMargin)return;
+  const minRev=Number(MP.mMin||0),pick=MP.mDep||'';
+  const all=(ex.ranking||[]).filter(r=>r.margin!=null&&isFinite(r.margin)&&r.revenue>=minRev);
+  const deps=new Map();all.forEach(r=>{const k=r.department||'Sem departamento';const o=deps.get(k)||{name:k,rows:[],rev:0,profit:0};o.rows.push(r);o.rev+=r.revenue||0;o.profit+=r.profit||0;deps.set(k,o);});
+  const list=[...deps.values()].map(d=>({...d,margin:d.rev>0?d.profit/d.rev*100:null,rows:d.rows.slice().sort((a,b)=>b.margin-a.margin||b.revenue-a.revenue)})).sort((a,b)=>b.rev-a.rev);
+  const shown=pick?list.filter(d=>d.name===pick):list,missing=(ex.ranking||[]).filter(r=>r.margin==null).length;
+  const block=(d,open)=>{const max=Math.max(1,...d.rows.map(r=>Math.abs(r.margin)));const n=d.rows.length;
+    return `<details ${open?'open':''}><summary><b>${esc(d.name)}</b><span>${integer(n)} produto(s)</span><span>margem do departamento ${mpPct(d.margin)}</span><span>maior ${mpPct(d.rows[0]?.margin)} · menor ${mpPct(d.rows[n-1]?.margin)}</span></summary>
+    <div class="ov-table-wrap"><table class="ov-table mp-table mp-mtable"><thead><tr><th class="num">#</th><th>Produto</th><th>Fornecedor</th><th>ABC</th><th class="num">Faturamento</th><th class="num">Lucro</th><th class="num">Margem</th><th class="num">Clientes</th></tr></thead><tbody>${d.rows.map((r,i)=>{const low=d.margin!=null&&r.margin<d.margin;return `<tr><td class="num ov-s">${i+1}</td><td><b>${esc(r.name)}</b><small class="ov-s ct-code">Cód. ${esc(r.code)}</small>${i<3&&n>5?' <span class="mp-mtag top">maior margem</span>':''}${i>=n-3&&n>5?' <span class="mp-mtag bot">menor margem</span>':''}</td><td>${esc(r.supplier||'')}</td><td><span class="ex-abc ${r.abc}">${r.abc}</span></td><td class="num">${money(r.revenue,true)}</td><td class="num">${r.profit==null?'—':money(r.profit,true)}</td><td class="num"><span class="mp-mbar"><i class="${low?'low':''}" style="width:${Math.round(Math.abs(r.margin)/max*70)}px"></i><b>${mpPct(r.margin)}</b></span></td><td class="num">${integer(r.clients)}</td></tr>`;}).join('')}</tbody></table></div></details>`;};
+  host.innerHTML=`<div class="ov-head"><p class="ov-k">Margem por departamento</p><p class="ov-s">em cada departamento, os produtos da maior para a menor margem (lucro ÷ faturamento) no período e filtros escolhidos · verde = acima da margem do departamento, vermelho = abaixo${missing?` · ${integer(missing)} produto(s) sem lucro informado ficaram de fora`:''}</p></div>
+  <div class="mp-mdep-tools"><select id="mpMDep" aria-label="Departamento"><option value="">Todos os departamentos (${integer(list.length)})</option>${list.map(d=>`<option value="${esc(d.name)}" ${d.name===pick?'selected':''}>${esc(d.name)}</option>`).join('')}</select>
+  <select id="mpMMin" aria-label="Venda mínima"><option value="0">Todos os produtos</option>${[1000,5000,10000,50000].map(v=>`<option value="${v}" ${v===minRev?'selected':''}>Só com venda a partir de ${money(v,true)}</option>`).join('')}</select>
+  <button type="button" class="btn" id="mpMXlsx">Baixar Excel</button><button type="button" class="btn ghost" id="mpMCopy">Copiar</button><span class="ov-s" id="mpMMsg"></span></div>
+  ${shown.length?shown.map((d,i)=>block(d,!!pick||i===0)).join(''):'<p class="ov-s">Nenhum produto com margem no recorte.</p>'}`;
+  $('#mpMDep').onchange=e=>{MP.mDep=e.target.value;mpDrawMarginDept();};
+  $('#mpMMin').onchange=e=>{MP.mMin=Number(e.target.value)||0;mpDrawMarginDept();};
+  $('#mpMXlsx').onclick=()=>{
+    const head=['Posição','Código','Produto','Departamento','Fornecedor','ABC','Faturamento','Lucro','Margem','Margem do departamento','Acima/abaixo do departamento','Clientes'].map(v=>({v,s:1}));
+    const line=(d,r,i)=>[{v:i+1,s:4},String(r.code),r.name,d.name,r.supplier||'',r.abc||'',{v:Number(r.revenue)||0,s:2},{v:r.profit==null?'':Number(r.profit),s:2},{v:r.margin/100,s:3},{v:d.margin==null?'':d.margin/100,s:3},d.margin==null?'':(r.margin>=d.margin?'Acima':'Abaixo'),{v:Number(r.clients)||0,s:4}];
+    const widths=[9,12,44,22,26,6,16,15,10,12,14,10];
+    const summary={name:'Resumo',widths:[26,12,16,15,12,12,12],rows:[['Departamento','Produtos','Faturamento','Lucro','Margem','Maior margem','Menor margem'].map(v=>({v,s:1}))].concat(shown.map(d=>[d.name,{v:d.rows.length,s:4},{v:d.rev,s:2},{v:d.profit,s:2},{v:d.margin==null?'':d.margin/100,s:3},{v:d.rows.length?d.rows[0].margin/100:'',s:3},{v:d.rows.length?d.rows[d.rows.length-1].margin/100:'',s:3}]))};
+    const sheets=[summary,{name:'Todos',widths,rows:[head].concat(...shown.map(d=>d.rows.map((r,i)=>line(d,r,i))))}].concat(shown.map(d=>({name:d.name,widths,rows:[head].concat(d.rows.map((r,i)=>line(d,r,i)))})));
+    const per=[state.filters.year,state.filters.month].filter(Boolean).join('-')||'periodo';
+    downloadBlob(xlsxBlob(sheets),'margem-por-departamento-'+per+'.xlsx');const m=$('#mpMMsg');if(m)m.textContent='Arquivo baixado.';};
+  $('#mpMCopy').onclick=()=>{const f=v=>v==null?'':String(Math.round(v*100)/100).replace('.',',');const rows=[['Departamento','Posição','Código','Produto','Fornecedor','ABC','Faturamento','Lucro','Margem %','Margem do departamento %','Clientes']];shown.forEach(d=>d.rows.forEach((r,i)=>rows.push([d.name,i+1,r.code,r.name,r.supplier||'',r.abc,f(r.revenue),f(r.profit),f(r.margin),f(d.margin),r.clients])));
+    const t=rows.map(r=>r.join('\t')).join('\n'),m=$('#mpMMsg');(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{if(m)m.textContent='Copiado. É só colar no Excel.';},()=>{if(m)m.textContent='Não consegui copiar automaticamente.';});};
 }
 function mpMoveList(title,sub,items,row,empty){
   const shown=items.slice(0,8);
@@ -7671,8 +7733,8 @@ async function openLogMontage(id) {
 
   /* ───────── cadastros (pré-cadastro) ───────── */
   const TABLES = {
-    clientes: { title: 'Clientes', sub: 'Pré-cadastro dos clientes da representação. O nome deve ficar igual ao que vem no relatório da De Heus.', key: 'nome',
-      cols: [{ f: 'conta', t: 'Código De Heus', w: 110 }, { f: 'nome', t: 'Nome (como vem no relatório)', w: 240 }, { f: 'documento', t: 'CNPJ / CPF', w: 140 }, { f: 'cidade', t: 'Cidade', w: 130 }, { f: 'uf', t: 'UF', w: 50 }, { f: 'rca', t: 'RCA', list: 'rpPessoas', w: 130 }, { f: 'supervisor', t: 'Supervisor', list: 'rpSup', w: 130 }, { f: 'observacao', t: 'Observação', w: 160 }, { f: 'ativo', t: 'Ativo', type: 'check' }] },
+    clientes: { title: 'Clientes', sub: 'Pré-cadastro dos clientes da representação. O nome deve ficar igual ao que vem no relatório da De Heus. Marque "Ocultar" para tirar o cliente de todas as contas sem apagar os dados (ex.: compras diretas da Rebanho).', key: 'nome',
+      cols: [{ f: 'conta', t: 'Código De Heus', w: 110 }, { f: 'nome', t: 'Nome (como vem no relatório)', w: 240 }, { f: 'documento', t: 'CNPJ / CPF', w: 140 }, { f: 'cidade', t: 'Cidade', w: 130 }, { f: 'uf', t: 'UF', w: 50 }, { f: 'rca', t: 'RCA', list: 'rpPessoas', w: 130 }, { f: 'supervisor', t: 'Supervisor', list: 'rpSup', w: 130 }, { f: 'observacao', t: 'Observação', w: 160 }, { f: 'ativo', t: 'Ativo', type: 'check' }, { f: 'ocultar', t: 'Ocultar', type: 'check', off: true }] },
     pessoas: { title: 'RCAs e supervisores', sub: 'Quem recebe parte da comissão. O % padrão já vem preenchido quando você cria uma regra de divisão.', key: 'nome',
       cols: [{ f: 'nome', t: 'Nome', w: 180 }, { f: 'funcao', t: 'Função', type: 'select', opts: ['RCA', 'Supervisor', 'Outro'] }, { f: 'supervisor', t: 'Supervisor (do RCA)', list: 'rpSup', w: 150 }, { f: 'pct_padrao', t: '% padrão', type: 'num' }, { f: 'observacao', t: 'Observação', w: 200 }, { f: 'ativo', t: 'Ativo', type: 'check' }] },
     representadas: { title: 'Representadas', sub: 'Empresas que a Rebanho representa. Aparecem na lista de valores do repasse.', key: 'nome',
@@ -7793,9 +7855,29 @@ async function openLogMontage(id) {
   function copyTsv(rows) { const t = rows.map(r => r.map(v => typeof v === 'number' ? String(r2(v)).replace('.', ',') : String(v == null ? '' : v)).join('\t')).join('\n'); navigator.clipboard?.writeText(t).then(() => msg('Tabela copiada. É só colar no Excel.', 'ok'), () => msg('Não consegui copiar automaticamente.', 'warn')); }
   function go(sec, sub) { REP.tab = sec; if (sub) REP.sub = sub; render(); const m = qs('.rp-main'); if (m && m.scrollIntoView) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
+  // Clientes ocultos: os dados continuam salvos na planilha, mas saem de todas as contas e telas.
+  // As compras diretas da própria Rebanho já vêm ocultas, a não ser que o cadastro diga o contrário.
+  const HIDE_DEFAULT = ['REBANHO SOLUCOES'];
+  const sameName = (a, b) => a && b && (a === b || a.startsWith(b) || b.startsWith(a));
+  const yes = v => /^(sim|s|1|true|x)$/i.test(String(v == null ? '' : v).trim());
+  function isHidden(nome) {
+    const n = norm(nome); if (!n) return false;
+    const row = ((REP.raw || REP.data || {}).clientes || []).find(c => sameName(norm(c.nome), n));
+    if (row && String(row.ocultar || '').trim() !== '') return yes(row.ocultar);
+    return HIDE_DEFAULT.some(k => n.startsWith(k));
+  }
+  function applyHidden() {
+    const raw = REP.raw, hid = new Map();
+    const keep = nome => { if (!isHidden(nome)) return true; hid.set(nome, true); return false; };
+    const linhas = (raw.linhas || []).filter(l => keep(l.cliente)), notas = (raw.notas || []).filter(n => keep(n.cliente));
+    const chaves = new Set(notas.map(n => String(n.chave)));
+    REP.hidden = Array.from(hid.keys()).sort();
+    REP.data = REP.showHidden ? raw : Object.assign({}, raw, { linhas, notas, parcelas: (raw.parcelas || []).filter(p => chaves.has(String(p.chave))) });
+  }
+  const repTotal = r => (REP.data.linhas || []).filter(l => String(l.ocp) === String(r.ocp)).reduce((s, l) => s + num(l.comissao), 0);
   async function load() {
     setBusy(true, 'Carregando dados da representação…');
-    try { REP.data = await call('load'); }
+    try { REP.raw = await call('load'); applyHidden(); }
     catch (e) { qs('#content').innerHTML = `<div class="panel">Não foi possível abrir a Representação: ${h(e.message)}</div>`; return false; }
     finally { setBusy(false); }
     const reps = (REP.data.relatorios || []).slice().sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)));
@@ -7826,11 +7908,12 @@ async function openLogMontage(id) {
           <div class="rp-hk"><small>Parcelas a receber (XML)</small><b>${brl(fut.reduce((s, r) => s + r.valor, 0))}</b><span>comissão estimada ${brl(fut.reduce((s, r) => s + (r.comissao || 0), 0))}</span></div>
           <div class="rp-hk"><small>Pendências</small><b>${P.length}</b><span>${P.length ? 'veja no Painel' : 'tudo em dia'}</span></div>
         </div></section>
-      <div class="rp-status"><span id="repBusy" class="rep-msg rep-tag rep-info" hidden></span><span id="repMsg" class="rep-msg" hidden></span></div>
+      <div class="rp-status">${REP.hidden.length || REP.showHidden ? `<span class="rep-tag ${REP.showHidden ? 'rep-warn' : 'rep-info'}" title="${h(REP.hidden.join(' · '))}">${REP.showHidden ? 'Mostrando também os clientes ocultos' : 'Ocultando ' + REP.hidden.length + ' cliente(s) (ex.: compras diretas da Rebanho). Os dados continuam salvos.'}</span><button class="rp-btn ghost mini" id="rpToggleHidden" data-keep="1">${REP.showHidden ? 'Ocultar de novo' : 'Mostrar ocultos'}</button>` : ''}<span id="repBusy" class="rep-msg rep-tag rep-info" hidden></span><span id="repMsg" class="rep-msg" hidden></span></div>
       <div class="rp-layout"><nav class="rp-nav">${SECTIONS.map(([g, items]) => `<h6>${g}</h6>` + items.map(([k, t]) => `<button data-sec="${k}" class="${REP.tab === k ? 'on' : ''}">${icon(ICONS[k])}<span>${t}</span>${badge[k] ? `<span class="rp-badge">${badge[k]}</span>` : ''}</button>`).join('')).join('')}
         <p class="rep-note" style="margin:10px">Dica: arraste XMLs ou a planilha da De Heus para qualquer lugar desta tela.</p></nav>
       <main class="rp-main" id="repBody"></main></div>${datalists()}</div>`;
     qsa('.rp-nav button').forEach(b => b.onclick = () => go(b.dataset.sec));
+    const th = qs('#rpToggleHidden'); if (th) th.onclick = () => { REP.showHidden = !REP.showHidden; applyHidden(); render(); };
     const ix = qs('#repXml'), ir = qs('#repRel');
     qs('#rpUpXml').onclick = () => { if (!REP.busy) ix.click(); }; qs('#rpUpRel').onclick = () => { if (!REP.busy) ir.click(); };
     ix.onchange = () => { if (ix.files.length) uploadXml(Array.from(ix.files)); ix.value = ''; };
@@ -7915,7 +7998,7 @@ async function openLogMontage(id) {
   function renderResumo(body) {
     const months = Array.from(new Set((REP.data.relatorios || []).map(r => r.pagamento_rca).filter(Boolean).concat((REP.data.outras || []).map(o => o.pagamento_rca)).concat([REP.month, addMonths(new Date(), 0), addMonths(new Date(), 1)]))).sort();
     const d = division(REP.month), reprs = d.reprs;
-    const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + num(r.total_comissao), 0);
+    const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + repTotal(r), 0);
     const rows = d.people.map(p => `<tr><td>${h(p.pessoa)}</td>${reprs.map(r => `<td class="n">${p.por[r] ? brl(p.por[r]) : '-'}</td>`).join('')}<td class="n"><b>${brl(p.total)}</b></td></tr>`);
     const outras = (REP.data.outras || []).filter(o => String(o.pagamento_rca) === REP.month);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Repasse aos RCAs e supervisores</h3><p class="rep-sub">Soma dos relatórios marcados para pagamento no mês + valores digitados das outras representadas.</p></div>
@@ -7995,7 +8078,7 @@ async function openLogMontage(id) {
     const end = cov.have.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : '';
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Relatórios de comissão da De Heus</h3><p class="rep-sub">Um relatório por mês. O mês de referência é o mês em que os clientes pagaram; o mês de repasse é quando os RCAs recebem.</p></div><button class="rp-btn gold" id="rpRelUp">${icon(ICONS.rel)} Enviar relatório</button></div>
       ${cov.have.length ? `<div class="rp-months" style="margin-bottom:14px">${monthsBetween(cov.have[0], end).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div>` : ''}
-      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(r.total_comissao)}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + num(r.total_comissao), 0))}</td><td colspan="2"></td>`)}</div>`;
+      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(repTotal(r))}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + repTotal(r), 0))}</td><td colspan="2"></td>`)}</div>`;
     qs('#rpRelUp').onclick = () => qs('#repRel').click();
     qsa('.rp-open', body).forEach(a => a.onclick = e => { e.preventDefault(); REP.ocp = a.dataset.o; go('conferencia'); });
     qsa('.rp-paymonth', body).forEach(s => s.onchange = async () => { setBusy(true, 'Salvando…'); try { await call('setReportMonth', { ocp: s.dataset.o, pagamento_rca: s.value }); await reload(); msg('Mês de repasse atualizado.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
@@ -8007,7 +8090,7 @@ async function openLogMontage(id) {
     const T = TABLES[kind], rows = (REP.data[kind] || []).slice().sort((a, b) => String(a[T.key]).localeCompare(String(b[T.key]), 'pt-BR'));
     const cell = (c, r) => {
       const v = r[c.f] == null ? '' : r[c.f];
-      if (c.type === 'check') return `<td style="text-align:center"><input type="checkbox" data-f="${c.f}" ${r[c.f] === undefined || isOn(v) ? 'checked' : ''}></td>`;
+      if (c.type === 'check') { const on = c.off ? (String(v).trim() === '' ? isHidden(r.nome) && !!r.nome : yes(v)) : (r[c.f] === undefined || isOn(v)); return `<td style="text-align:center"><input type="checkbox" data-f="${c.f}" ${on ? 'checked' : ''}></td>`; }
       if (c.type === 'select') return `<td><select data-f="${c.f}">${c.opts.map(o => `<option ${String(v) === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>`;
       if (c.type === 'num') return `<td><input class="rep-num" data-f="${c.f}" value="${v === '' ? '' : h(String(num(v)).replace('.', ','))}"></td>`;
       return `<td><input data-f="${c.f}" ${c.list ? `list="${c.list}"` : ''} value="${h(v)}" style="min-width:${c.w || 90}px"></td>`;
@@ -8030,9 +8113,9 @@ async function openLogMontage(id) {
       const add = r => { if (!r[T.key] || have.has(norm(r[T.key]))) return 0; have.add(norm(r[T.key])); tbody.insertAdjacentHTML('beforeend', line(r)); return 1; };
       let n = 0;
       if (kind === 'clientes') {
-        const docs = new Map((REP.data.notas || []).map(x => [norm(x.cliente), x.cliente_doc]));
-        const seen = new Map(); (REP.data.linhas || []).forEach(l => { if (!seen.has(l.cliente)) seen.set(l.cliente, l.conta); }); (REP.data.notas || []).forEach(x => { if (!seen.has(x.cliente)) seen.set(x.cliente, ''); });
-        seen.forEach((conta, nome) => { const rule = (REP.data.cadastro || []).find(x => norm(x.cliente) === norm(nome)) || {}; n += add({ conta, nome, documento: docs.get(norm(nome)) || '', rca: rule.rca || '', supervisor: rule.supervisor || '' }); });
+        const RAW = REP.raw || REP.data, docs = new Map((RAW.notas || []).map(x => [norm(x.cliente), x.cliente_doc]));
+        const seen = new Map(); (RAW.linhas || []).forEach(l => { if (!seen.has(l.cliente)) seen.set(l.cliente, l.conta); }); (RAW.notas || []).forEach(x => { if (!seen.has(x.cliente)) seen.set(x.cliente, ''); });
+        seen.forEach((conta, nome) => { const rule = (REP.data.cadastro || []).find(x => norm(x.cliente) === norm(nome)) || {}; n += add({ conta, nome, documento: docs.get(norm(nome)) || '', rca: rule.rca || '', supervisor: rule.supervisor || '', ocultar: isHidden(nome) ? 'sim' : '' }); });
       } else if (kind === 'pessoas') {
         (REP.data.rcas || []).filter(r => r.active !== false).forEach(r => { n += add({ nome: r.name, funcao: 'RCA', supervisor: r.supervisor || '', pct_padrao: 25 }); });
         Array.from(new Set((REP.data.rcas || []).map(r => r.supervisor).concat((REP.data.cadastro || []).map(r => r.supervisor)).filter(Boolean))).forEach(s => { n += add({ nome: s, funcao: 'Supervisor', pct_padrao: 5 }); });

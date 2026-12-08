@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/cc8cabb99b67b6e2d281b2ec61f8fec663e786fd/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/795dd62e8d178e8e486a10b2f573ce8a2d5f1c5d/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -5871,7 +5871,7 @@ const REP_SHEETS = {
   linhas: ['ocp', 'fatura', 'emissao', 'conta', 'cliente', 'valor_fatura', 'pagamento', 'vencimento', 'valor_pago', 'item', 'produto', 'categoria', 'valor_item', 'comissao', 'pct'],
   cadastro: ['cliente', 'linha', 'rca', 'pct_rca', 'supervisor', 'pct_supervisor', 'observacao'],
   outras: ['pagamento_rca', 'pessoa', 'representada', 'valor', 'observacao'],
-  clientes: ['conta', 'nome', 'documento', 'cidade', 'uf', 'rca', 'supervisor', 'observacao', 'ativo'],
+  clientes: ['conta', 'nome', 'documento', 'cidade', 'uf', 'rca', 'supervisor', 'observacao', 'ativo', 'ocultar'],
   pessoas: ['nome', 'funcao', 'supervisor', 'pct_padrao', 'observacao', 'ativo'],
   representadas: ['nome', 'cnpj', 'pct_padrao', 'observacao', 'ativo']
 };
