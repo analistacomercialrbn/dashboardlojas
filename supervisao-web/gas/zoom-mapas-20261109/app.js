@@ -7723,11 +7723,11 @@ async function openLogMontage(id) {
   function pendencias() {
     const out = [], cov = coverage(), nox = openWithoutXml(), op = openParcels(), venc = op.filter(r => r.situacao !== 'A vencer'), miss = missingRules();
     let div = 0; (REP.data.relatorios || []).forEach(r => { div += conciliation(r.ocp).filter(x => x.status === 'bad').length; });
-    if (cov.missing.length) out.push({ cor: '#D99A2B', n: cov.missing.length, t: cov.missing.length + (cov.missing.length > 1 ? ' meses' : ' mês') + ' sem relatório da De Heus', d: 'Faltam: ' + cov.missing.map(monthLabel).join(', ') + '. Parcelas pagas nesses meses aparecem como em aberto.', go: 'relatorios' });
-    const noxF = nox.filter(r => r.situ !== 'conferir'); if (noxF.length) out.push({ cor: '#c0504d', n: noxF.length, t: noxF.length + ' nota(s) com saldo em aberto sem XML', d: 'Saldo de ' + brl(noxF.reduce((s, r) => s + r.saldo, 0)) + ' pelos relatórios. Suba o XML para acompanhar as parcelas.', go: 'receber', sub: 'semxml' });
-    if (venc.length) out.push({ cor: '#c0504d', n: venc.length, t: venc.length + ' parcela(s) vencida(s) sem pagamento nos relatórios', d: brl(venc.reduce((s, r) => s + r.valor, 0)) + ' · confira com a De Heus.', go: 'receber', sub: 'xml' });
-    if (div) out.push({ cor: '#c0504d', n: div, t: div + ' divergência(s) entre relatório e XML', d: 'Valor da nota ou da parcela diferente do XML.', go: 'conferencia' });
-    if (miss.length) out.push({ cor: '#3E69B4', n: miss.length, t: miss.length + ' cliente(s) dos relatórios sem regra de divisão', d: 'A comissão deles não entra no repasse aos RCAs.', go: 'regras' });
+    if (cov.missing.length) out.push({ cor: '#fbbf24', n: cov.missing.length, t: cov.missing.length + (cov.missing.length > 1 ? ' meses' : ' mês') + ' sem relatório da De Heus', d: 'Faltam: ' + cov.missing.map(monthLabel).join(', ') + '. Parcelas pagas nesses meses aparecem como em aberto.', go: 'relatorios' });
+    const noxF = nox.filter(r => r.situ !== 'conferir'); if (noxF.length) out.push({ cor: '#fb7185', n: noxF.length, t: noxF.length + ' nota(s) com saldo em aberto sem XML', d: 'Saldo de ' + brl(noxF.reduce((s, r) => s + r.saldo, 0)) + ' pelos relatórios. Suba o XML para acompanhar as parcelas.', go: 'receber', sub: 'semxml' });
+    if (venc.length) out.push({ cor: '#fb7185', n: venc.length, t: venc.length + ' parcela(s) vencida(s) sem pagamento nos relatórios', d: brl(venc.reduce((s, r) => s + r.valor, 0)) + ' · confira com a De Heus.', go: 'receber', sub: 'xml' });
+    if (div) out.push({ cor: '#fb7185', n: div, t: div + ' divergência(s) entre relatório e XML', d: 'Valor da nota ou da parcela diferente do XML.', go: 'conferencia' });
+    if (miss.length) out.push({ cor: '#22d3ee', n: miss.length, t: miss.length + ' cliente(s) dos relatórios sem regra de divisão', d: 'A comissão deles não entra no repasse aos RCAs.', go: 'regras' });
     return out;
   }
 
@@ -7772,7 +7772,10 @@ async function openLogMontage(id) {
     ['Arquivos', [['notas', 'Notas fiscais (XML)'], ['relatorios', 'Relatórios De Heus']]],
     ['Cadastros', [['clientes', 'Clientes'], ['pessoas', 'RCAs e supervisores'], ['representadas', 'Representadas'], ['regras', 'Regras de divisão']]]
   ];
-  const PAL = ['#14275c', '#3E69B4', '#5fa8d3', '#25836D', '#D99A2B', '#c0504d', '#8e7cc3', '#7a8294', '#9cb6dc', '#f0b43c'];
+  const PAL = ['#22d3ee', '#a78bfa', '#34d399', '#fbbf24', '#fb7185', '#60a5fa', '#f472b6', '#2dd4bf', '#c084fc', '#94a3b8'];
+  const hexA = (hex, a) => { const m = /^#([0-9a-f]{6})$/i.exec(hex); if (!m) return hex; const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+  const grad = (color, horiz) => c => { const ch = c.chart, a = ch.chartArea; if (!a || typeof color !== 'string' || color[0] !== '#') return color; const g = horiz ? ch.ctx.createLinearGradient(a.left, 0, a.right, 0) : ch.ctx.createLinearGradient(0, a.bottom, 0, a.top); g.addColorStop(0, hexA(color, .18)); g.addColorStop(1, color); return g; };
+  const GLOW = { id: 'rpGlow', beforeDatasetsDraw(c) { c.ctx.save(); c.ctx.shadowColor = 'rgba(34,211,238,.35)'; c.ctx.shadowBlur = 14; }, afterDatasetsDraw(c) { c.ctx.restore(); } };
   const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   const shortMoney = v => { v = num(v); const a = Math.abs(v); return 'R$ ' + (a >= 1e6 ? (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi' : a >= 1e3 ? (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : v.toLocaleString('pt-BR', { maximumFractionDigits: 0 })); };
   function killCharts() { (REP.charts || []).forEach(c => { try { c.destroy(); } catch (e) { } }); REP.charts = []; }
@@ -7783,74 +7786,152 @@ async function openLogMontage(id) {
     if (!labels.length) { box.innerHTML = '<div class="rp-empty">Sem dados ainda.</div>'; return; }
     if (typeof Chart !== 'function') { box.innerHTML = '<div class="rp-empty">Gráfico indisponível neste navegador.</div>'; return; }
     const round = type === 'doughnut', horiz = !!opts.horizontal, multi = datasets.length > 1;
-    const axis = money => ({ grid: { display: money, color: '#EEF0F5' }, border: { display: false }, stacked: !!opts.stacked, ticks: { color: '#7A8294', font: { size: 10 }, ...(money ? { callback: shortMoney } : {}) } });
+    const axis = money => ({ grid: { display: money, color: 'rgba(148,163,255,.08)', drawTicks: false }, border: { display: false }, stacked: !!opts.stacked, ticks: { color: '#7f8fb8', padding: 6, maxRotation: 0, autoSkipPadding: 14, font: { size: 10, family: 'Consolas, ui-monospace, monospace' }, ...(money ? { callback: shortMoney } : {}) } });
     const c = new Chart(el, {
       type: round ? 'doughnut' : 'bar',
-      data: { labels, datasets: datasets.map((d, i) => Object.assign({ backgroundColor: round ? labels.map((_, k) => PAL[k % PAL.length]) : PAL[i % PAL.length], borderColor: '#fff', borderWidth: round ? 2 : 0, borderRadius: round ? 0 : 6, maxBarThickness: 40 }, d)) },
+      data: { labels, datasets: datasets.map((d, i) => { const o = Object.assign({ backgroundColor: round ? labels.map((_, k) => PAL[k % PAL.length]) : PAL[i % PAL.length], borderColor: round ? '#0a1128' : 'transparent', borderWidth: round ? 3 : 0, borderRadius: round ? 0 : 8, borderSkipped: false, maxBarThickness: 38, hoverOffset: round ? 10 : 0 }, d); if (!round) { const base = o.backgroundColor; o.hoverBackgroundColor = base; o.backgroundColor = grad(base, horiz); } return o; }) },
+      plugins: [GLOW],
       options: { responsive: true, maintainAspectRatio: false, indexAxis: horiz ? 'y' : 'x',
-        plugins: { legend: { display: round || multi, position: round ? 'right' : 'bottom', labels: { boxWidth: 10, usePointStyle: true, font: { size: 11 } } },
-          tooltip: { backgroundColor: '#fff', titleColor: '#1E285F', bodyColor: '#4D556B', borderColor: '#D9DDEA', borderWidth: 1, padding: 10, callbacks: { label: ctx => (multi ? ctx.dataset.label + ': ' : (round ? ctx.label + ': ' : '')) + brl(ctx.raw) } } },
-        ...(round ? { cutout: '62%' } : { scales: { x: axis(horiz), y: axis(!horiz) } }) }
+        animation: { duration: 900, easing: 'easeOutQuart' },
+        plugins: { legend: { display: round || multi, position: round ? 'right' : 'bottom', labels: { boxWidth: 8, usePointStyle: true, color: '#b8c4e8', padding: 14, font: { size: 11 }, generateLabels: ch => Chart.defaults.plugins.legend.labels.generateLabels(ch).map(l => { const d = ch.data.datasets[l.datasetIndex]; if (!round && d && typeof d.hoverBackgroundColor === 'string') l.fillStyle = l.strokeStyle = d.hoverBackgroundColor; return l; }) } },
+          tooltip: { backgroundColor: 'rgba(8,13,32,.96)', titleColor: '#ffffff', bodyColor: '#cbd5ff', borderColor: 'rgba(34,211,238,.45)', borderWidth: 1, padding: 12, cornerRadius: 10, titleFont: { weight: '700' }, bodyFont: { family: 'Consolas, ui-monospace, monospace' }, callbacks: { label: ctx => (multi ? ctx.dataset.label + ': ' : (round ? ctx.label + ': ' : '')) + brl(ctx.raw) } } },
+        ...(round ? { cutout: '70%' } : { scales: { x: axis(horiz), y: axis(!horiz) } }) }
     });
     REP.charts.push(c);
   }
 
   function css() {
-    if (qs('#repStyle2')) return;
-    const s = document.createElement('style'); s.id = 'repStyle2';
-    s.textContent = `.rep-wrap{display:grid;gap:16px}.rep-tabs{display:flex;gap:6px;flex-wrap:wrap}.rep-tabs button{border:1px solid #d5deea;background:#fff;border-radius:999px;padding:7px 14px;font:600 13px inherit;cursor:pointer;color:#26405f}.rep-tabs button.on{background:#14275c;color:#fff;border-color:#14275c}
-.rep-card{background:#fff;border:1px solid #dfe6f0;border-radius:16px;padding:18px;box-shadow:0 1px 2px rgba(20,39,92,.04)}.rep-card h3{margin:0 0 4px;font-size:16px;color:#14275c}.rep-card p.rep-sub{margin:0 0 12px;color:#6d7e95;font-size:13px}
-.rep-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.rep-kpi{border:1px solid #e3e9f2;border-radius:12px;padding:12px 14px;background:#fbfcfe}.rep-kpi small{display:block;color:#6d7e95;font-size:11px;text-transform:uppercase;letter-spacing:.03em;font-weight:700}.rep-kpi b{font-size:20px;color:#14275c;font-variant-numeric:tabular-nums}
-.rep-table{width:100%;border-collapse:collapse;font-size:13px}.rep-table th{position:sticky;top:0;z-index:1;background:#f3f6fa;text-align:left;padding:8px;border-bottom:1px solid #dfe6f0;color:#40536d;white-space:nowrap}.rep-table td{padding:7px 8px;border-bottom:1px solid #eef2f7;vertical-align:middle}.rep-table tbody tr:hover td{background:#fafcff}.rep-table td.n,.rep-table th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.rep-table tfoot td{font-weight:700;background:#f3f6fa;position:sticky;bottom:0}
-.rep-scroll{max-height:560px;overflow:auto;border:1px solid #eef2f7;border-radius:12px}.rep-tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}.rep-ok{background:#e3f4e8;color:#1d6b38}.rep-warn{background:#fff3d6;color:#7a5600}.rep-bad{background:#fde4e1;color:#9a2318}.rep-info{background:#e8eef8;color:#2c4a77}
-.rep-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.rep-row label{font-size:13px;color:#40536d;display:flex;gap:6px;align-items:center}.rep-row select,.rep-row input,.rep-table input,.rep-table select{border:1px solid #cfd9e6;border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;background:#fff}.rep-table input{width:100%;box-sizing:border-box}.rep-table input.rep-num{max-width:80px;text-align:right}.rep-table input[type=checkbox]{width:auto}
-.rep-msg{font-size:13px}.rep-note{font-size:12px;color:#6d7e95;margin-top:6px}
-.rp{display:grid;gap:16px;color:#1d2b45}
-.rp-hero{background:linear-gradient(135deg,#14275c 0%,#1f3d85 100%);color:#fff;border-radius:18px;padding:22px 26px;display:grid;gap:18px;box-shadow:0 10px 30px rgba(20,39,92,.18)}
-.rp-hero-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
-.rp-eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#aebbe0;font-weight:700}
-.rp-hero h1{margin:4px 0 2px;font-size:28px;font-weight:800;color:#fff}.rp-hero p{margin:0;color:#c9d3ee;font-size:13px}
-.rp-actions{display:flex;gap:8px;flex-wrap:wrap}
-.rp-btn{border:0;border-radius:10px;padding:9px 14px;font:700 13px inherit;cursor:pointer;display:inline-flex;gap:7px;align-items:center;line-height:1.1}
+    if (qs('#repStyle3')) return; const old = qs('#repStyle2'); if (old) old.remove();
+    const s = document.createElement('style'); s.id = 'repStyle3';
+    s.textContent = `.rp{--c1:#22d3ee;--c2:#a78bfa;--c3:#34d399;--c4:#fbbf24;--c5:#fb7185;--ink:#e6ecff;--mut:#8ea0c8;--line:rgba(148,163,255,.14);--glass:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.018));--mono:"JetBrains Mono","SF Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
+position:relative;display:grid;gap:16px;color:var(--ink);color-scheme:dark;padding:18px;border-radius:24px;isolation:isolate;overflow:hidden;
+background:radial-gradient(900px 420px at 8% -8%,rgba(34,211,238,.16),transparent 60%),radial-gradient(800px 480px at 100% 0%,rgba(167,139,250,.18),transparent 60%),radial-gradient(700px 500px at 50% 110%,rgba(52,211,153,.08),transparent 60%),linear-gradient(180deg,#070c1d,#0a1128 55%,#070c1d);
+box-shadow:0 30px 80px -30px rgba(7,12,29,.75),inset 0 0 0 1px rgba(148,163,255,.10)}
+.rp:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(rgba(148,163,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,255,.05) 1px,transparent 1px);background-size:36px 36px;-webkit-mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 78%);mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 78%)}
+.rp ::selection{background:rgba(34,211,238,.35)}
+.rp *::-webkit-scrollbar{width:10px;height:10px}.rp *::-webkit-scrollbar-track{background:transparent}.rp *::-webkit-scrollbar-thumb{background:rgba(148,163,255,.22);border-radius:10px;border:2px solid transparent;background-clip:padding-box}.rp *::-webkit-scrollbar-thumb:hover{background-color:rgba(34,211,238,.45)}
+.rp a{color:var(--c1);text-decoration:none}.rp a:hover{text-shadow:0 0 12px rgba(34,211,238,.6)}
+/* hero */
+.rp-hero{position:relative;overflow:hidden;border-radius:20px;padding:24px 26px;display:grid;gap:20px;color:#fff;
+background:radial-gradient(500px 220px at 85% 0%,rgba(167,139,250,.28),transparent 70%),radial-gradient(420px 220px at 0% 100%,rgba(34,211,238,.22),transparent 70%),linear-gradient(135deg,rgba(17,27,64,.92),rgba(11,18,44,.92));
+border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 20px 50px -25px rgba(34,211,238,.35)}
+.rp-hero:after{content:"";position:absolute;left:-30%;right:-30%;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(34,211,238,.9),rgba(167,139,250,.9),transparent);animation:rpScan 6s ease-in-out infinite;opacity:.8;pointer-events:none}
+@keyframes rpScan{0%{transform:translateY(0)}50%{transform:translateY(240px);opacity:.15}100%{transform:translateY(0)}}
+.rp-hero-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start;position:relative;z-index:1}
+.rp-eyebrow{font:600 11px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--c1);display:inline-flex;gap:8px;align-items:center}
+.rp-eyebrow:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c3);box-shadow:0 0 0 4px rgba(52,211,153,.15),0 0 12px var(--c3);animation:rpPulse 2s ease-in-out infinite}
+@keyframes rpPulse{50%{box-shadow:0 0 0 7px rgba(52,211,153,0),0 0 18px var(--c3)}}
+.rp-hero h1{margin:10px 0 6px;font-size:34px;font-weight:850;letter-spacing:-.04em;line-height:1;background:linear-gradient(90deg,#fff 0%,#c7d2fe 45%,var(--c1) 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.rp-hero p{margin:0;color:#aab6dc;font-size:13px}
+.rp-live{display:inline-block;margin-top:10px;font:500 11px var(--mono);color:#7f8fb8;letter-spacing:.04em}
+.rp-actions{display:flex;gap:10px;flex-wrap:wrap}
+.rp-hero-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;position:relative;z-index:1}
+.rp-hk{--a:var(--c1);position:relative;overflow:hidden;background:var(--glass);border:1px solid var(--line);border-radius:16px;padding:14px 16px 13px;backdrop-filter:blur(8px);transition:transform .25s ease,border-color .25s ease,box-shadow .25s ease}
+.rp-hk:nth-child(2){--a:var(--c2)}.rp-hk:nth-child(3){--a:var(--c3)}.rp-hk:nth-child(4){--a:var(--c4)}
+.rp-hk:before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--a),transparent);box-shadow:0 0 14px var(--a)}
+.rp-hk:after{content:"";position:absolute;width:120px;height:120px;right:-50px;top:-60px;border-radius:50%;background:radial-gradient(circle,var(--a),transparent 70%);opacity:.18}
+.rp-hk:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--a) 55%,transparent);box-shadow:0 12px 30px -16px var(--a)}
+.rp-hk small{display:block;font:600 10.5px var(--mono);color:#9fb0d6;text-transform:uppercase;letter-spacing:.1em}
+.rp-hk b{display:block;font:700 24px/1.15 var(--mono);margin:8px 0 4px;letter-spacing:-.02em;color:#fff;text-shadow:0 0 22px color-mix(in srgb,var(--a) 45%,transparent);font-variant-numeric:tabular-nums}
+.rp-hk span{font-size:12px;color:#8ea0c8}
+/* botões */
+.rp-btn{position:relative;border:0;border-radius:11px;padding:9px 15px;font:700 13px inherit;cursor:pointer;display:inline-flex;gap:8px;align-items:center;line-height:1.1;transition:transform .15s ease,box-shadow .2s ease,background .2s ease,border-color .2s ease;color:var(--ink)}
 .rp-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.rp-btn.light{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.28)}.rp-btn.light:hover{background:rgba(255,255,255,.2)}
-.rp-btn.gold{background:#f0b43c;color:#1b2550}.rp-btn.gold:hover{background:#f5c25b}
-.rp-btn.pri{background:#14275c;color:#fff}.rp-btn.pri:hover{background:#1f3d85}.rp-btn.ghost{background:#fff;color:#14275c;border:1px solid #d5deea}.rp-btn.ghost:hover{background:#f1f5fb}
-.rp-btn.mini{padding:5px 9px;font-size:12px;border-radius:8px}.rp-btn:disabled{opacity:.5;cursor:default}
-.rp-hero-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
-.rp-hk{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 14px}
-.rp-hk small{display:block;font-size:11px;color:#aebbe0;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
-.rp-hk b{display:block;font-size:22px;font-weight:800;margin:4px 0 2px;font-variant-numeric:tabular-nums}.rp-hk span{font-size:12px;color:#c9d3ee}
+.rp-btn:hover{transform:translateY(-1px)}.rp-btn:active{transform:translateY(0)}
+.rp-btn.light{background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(148,163,255,.3);backdrop-filter:blur(6px)}.rp-btn.light:hover{border-color:var(--c1);box-shadow:0 0 0 3px rgba(34,211,238,.12),0 0 20px -4px rgba(34,211,238,.6)}
+.rp-btn.gold{background:linear-gradient(135deg,#fcd34d,#f0b43c 55%,#f59e0b);color:#1b1505;box-shadow:0 8px 24px -10px rgba(251,191,36,.8)}.rp-btn.gold:hover{box-shadow:0 10px 30px -8px rgba(251,191,36,.95)}
+.rp-btn.pri{background:linear-gradient(135deg,#06b6d4,#6366f1 60%,#8b5cf6);color:#fff;box-shadow:0 8px 24px -10px rgba(99,102,241,.9)}.rp-btn.pri:hover{box-shadow:0 10px 30px -8px rgba(34,211,238,.9)}
+.rp-btn.ghost{background:rgba(255,255,255,.04);color:#cdd7f5;border:1px solid var(--line)}.rp-btn.ghost:hover{border-color:rgba(34,211,238,.6);color:#fff;background:rgba(34,211,238,.08)}
+.rp-btn.mini{padding:5px 9px;font-size:12px;border-radius:8px}.rp-btn:disabled{opacity:.45;cursor:default;transform:none;box-shadow:none}
+/* status e mensagens */
 .rp-status{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rp-status:empty{display:none}
-.rp-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
-.rp-nav{background:#fff;border:1px solid #dfe6f0;border-radius:16px;padding:10px;position:sticky;top:12px;display:grid;gap:2px}
-.rp-nav h6{margin:10px 10px 4px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#8a97ab}.rp-nav h6:first-child{margin-top:4px}
-.rp-nav button{display:flex;align-items:center;gap:10px;border:0;background:none;border-radius:10px;padding:9px 10px;font:600 13px inherit;color:#33486a;cursor:pointer;text-align:left;width:100%}
-.rp-nav button svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.rp-nav button:hover{background:#f1f5fb}.rp-nav button.on{background:#14275c;color:#fff}
-.rp-badge{margin-left:auto;background:#fde4e1;color:#9a2318;border-radius:999px;font-size:11px;padding:1px 7px;font-weight:700}.rp-nav button.on .rp-badge{background:#f0b43c;color:#1b2550}
-.rp-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}.rp-main>*,.rp-grid>*,.rep-card{min-width:0}.rp select{max-width:100%;min-width:0}.rp .rep-row label{flex-wrap:wrap;max-width:100%;min-width:0}
-.rp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.rp-grid .wide{grid-column:1/-1}
-.rp-chart{position:relative;height:270px}
-.rp-alerts{display:grid;gap:8px}
-.rp-alert{display:flex;gap:12px;align-items:center;border:1px solid #eef2f7;border-radius:12px;padding:11px 13px;cursor:pointer;background:#fbfcfe;text-align:left;font:inherit;width:100%}
-.rp-alert:hover{border-color:#c8d5ea;background:#f6f9fe}.rp-alert i{width:10px;height:10px;border-radius:50%;flex:none}
-.rp-alert b{color:#14275c;font-size:14px}.rp-alert span{color:#6d7e95;font-size:12px;display:block;margin-top:2px}.rp-alert em{margin-left:auto;font-style:normal;color:#3E69B4;font-weight:700;font-size:12px;white-space:nowrap}
-.rp-ok-box{display:flex;gap:10px;align-items:center;padding:14px;border-radius:12px;background:#e3f4e8;color:#1d6b38;font-weight:600}
-.rp-months{display:flex;flex-wrap:wrap;gap:6px}.rp-chip{padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700}
-.rp-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 12px}
-.rp-search{flex:1 1 220px;border:1px solid #cfd9e6;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px}
-.rp-dirty{color:#7a5600;font-size:12px;font-weight:700}
-.rp-drag{outline:3px dashed #3E69B4;outline-offset:6px;border-radius:18px}
-.rp-empty{padding:28px;text-align:center;color:#6d7e95;font-size:13px}
+.rep-tag{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:650;white-space:nowrap;border:1px solid transparent}
+.rep-ok{background:rgba(52,211,153,.12);color:#6ee7b7;border-color:rgba(52,211,153,.28)}
+.rep-warn{background:rgba(251,191,36,.12);color:#fcd34d;border-color:rgba(251,191,36,.3)}
+.rep-bad{background:rgba(251,113,133,.12);color:#fda4af;border-color:rgba(251,113,133,.3)}
+.rep-info{background:rgba(34,211,238,.10);color:#67e8f9;border-color:rgba(34,211,238,.28)}
+#repBusy:not([hidden]):before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid rgba(103,232,249,.3);border-top-color:#67e8f9;animation:rpSpin .8s linear infinite}
+@keyframes rpSpin{to{transform:rotate(360deg)}}
+.rep-msg{font-size:13px}.rep-note{font-size:12px;color:var(--mut);margin-top:6px}
+/* layout e menu */
+.rp-layout{display:grid;grid-template-columns:236px minmax(0,1fr);gap:16px;align-items:start}
+.rp-nav{background:var(--glass);border:1px solid var(--line);border-radius:18px;padding:10px;position:sticky;top:12px;display:grid;gap:3px;backdrop-filter:blur(10px)}
+.rp-nav h6{margin:12px 10px 5px;font:600 10px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:#6576a3}.rp-nav h6:first-child{margin-top:4px}
+.rp-nav button{position:relative;display:flex;align-items:center;gap:10px;border:1px solid transparent;background:none;border-radius:11px;padding:9px 10px;font:600 13px inherit;color:#aebbe0;cursor:pointer;text-align:left;width:100%;transition:background .2s ease,color .2s ease,border-color .2s ease}
+.rp-nav button svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.rp-nav button:hover{background:rgba(148,163,255,.07);color:#fff}
+.rp-nav button.on{color:#fff;background:linear-gradient(90deg,rgba(34,211,238,.16),rgba(167,139,250,.10));border-color:rgba(34,211,238,.3);box-shadow:inset 0 0 18px -8px rgba(34,211,238,.6)}
+.rp-nav button.on:before{content:"";position:absolute;left:-1px;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--c1);box-shadow:0 0 12px var(--c1)}
+.rp-nav button.on svg{color:var(--c1);opacity:1;filter:drop-shadow(0 0 6px rgba(34,211,238,.7))}
+.rp-badge{margin-left:auto;background:rgba(251,113,133,.16);color:#fda4af;border:1px solid rgba(251,113,133,.35);border-radius:999px;font:700 10.5px var(--mono);padding:1px 7px}
+.rp-nav button.on .rp-badge{background:rgba(251,191,36,.18);color:#fcd34d;border-color:rgba(251,191,36,.4)}
+.rp-nav .rep-note{color:#6576a3}
+.rp-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;animation:rpIn .35s ease both}
+@keyframes rpIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.rp-main>*,.rp-grid>*,.rep-card{min-width:0}.rp select{max-width:100%;min-width:0}.rp .rep-row label{flex-wrap:wrap;max-width:100%;min-width:0}
+/* cartões */
+.rep-card{position:relative;background:var(--glass);border:1px solid var(--line);border-radius:18px;padding:18px 20px;backdrop-filter:blur(10px);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 18px 40px -28px rgba(0,0,0,.8);transition:border-color .25s ease}
+.rep-card:hover{border-color:rgba(148,163,255,.24)}
+.rep-card h3{margin:0 0 4px;font-size:16px;font-weight:750;letter-spacing:-.01em;color:#fff;display:flex;align-items:center;gap:9px}
+.rep-card h3:before{content:"";width:6px;height:16px;border-radius:3px;background:linear-gradient(180deg,var(--c1),var(--c2));box-shadow:0 0 10px rgba(34,211,238,.6);flex:none}
+.rep-card p.rep-sub,.rep-sub{margin:0 0 12px;color:var(--mut);font-size:13px}.rep-sub b{color:#cdd7f5}
 .rp-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start;margin-bottom:12px}.rp-head h3{margin:0 0 4px}.rp-head p{margin:0!important}
-@media(max-width:900px){.rp-layout{grid-template-columns:1fr}.rp-nav{position:static;display:flex;overflow-x:auto;gap:4px}.rp-nav h6{display:none}.rp-nav button{white-space:nowrap;width:auto}.rp-grid{grid-template-columns:1fr}.rp-hero{padding:18px}.rp-hero h1{font-size:22px}}`;
+.rp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.rp-grid .wide{grid-column:1/-1}
+.rp-chart{position:relative;height:280px}
+.rep-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.rep-kpi{position:relative;border:1px solid var(--line);border-radius:14px;padding:12px 14px 12px 16px;background:rgba(255,255,255,.025);overflow:hidden}
+.rep-kpi:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px;background:linear-gradient(180deg,var(--c1),var(--c2))}
+.rep-kpi small{display:block;color:#9fb0d6;font:600 10.5px var(--mono);text-transform:uppercase;letter-spacing:.08em}
+.rep-kpi b{display:block;margin-top:6px;font:700 20px var(--mono);color:#fff;font-variant-numeric:tabular-nums}
+/* abas */
+.rep-tabs{display:inline-flex;gap:4px;flex-wrap:wrap;padding:4px;border-radius:12px;background:rgba(255,255,255,.035);border:1px solid var(--line)}
+.rep-tabs button{border:0;background:transparent;border-radius:9px;padding:7px 13px;font:600 13px inherit;cursor:pointer;color:#aebbe0;transition:all .2s ease}
+.rep-tabs button:hover{color:#fff;background:rgba(148,163,255,.08)}
+.rep-tabs button.on{background:linear-gradient(135deg,rgba(34,211,238,.22),rgba(167,139,250,.22));color:#fff;box-shadow:inset 0 0 0 1px rgba(34,211,238,.35),0 0 16px -6px rgba(34,211,238,.8)}
+/* tabelas */
+.rep-scroll{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:14px;background:rgba(5,9,24,.35)}
+.rep-table{width:100%;border-collapse:collapse;font-size:13px;background:transparent;color:#d5ddf7}
+.rep-table th{position:sticky;top:0;z-index:1;background:#0e1633;text-align:left;padding:10px;border-bottom:1px solid rgba(34,211,238,.22);color:#8ea0c8;white-space:nowrap;font:600 10.5px var(--mono);text-transform:uppercase;letter-spacing:.08em}
+.rep-table td{padding:8px 10px;border-bottom:1px solid rgba(148,163,255,.07);vertical-align:middle;white-space:normal}
+.rep-table tbody tr{transition:background .15s ease}.rep-table tbody tr:hover td{background:rgba(34,211,238,.05)}
+.rep-table tbody tr:hover td:first-child{box-shadow:inset 2px 0 0 var(--c1)}
+.rep-table td.n,.rep-table th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.rep-table td.n{font-family:var(--mono);font-size:12.5px;color:#e6ecff}
+.rep-table tfoot td{font-weight:700;background:#101a3a;position:sticky;bottom:0;border-top:1px solid rgba(34,211,238,.25);color:#fff}
+.rep-table tbody td[colspan]{color:var(--mut)!important;text-align:center;padding:22px}
+/* campos */
+.rep-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.rep-row label,.rp label{font-size:13px;color:#aebbe0;display:flex;gap:8px;align-items:center}
+.rp select,.rp input:not([type=checkbox]):not([type=file]),.rp-search{height:auto;border:1px solid rgba(148,163,255,.2);border-radius:9px;padding:7px 10px;font:inherit;font-size:13px;background:rgba(255,255,255,.045);color:var(--ink);outline:none;transition:border-color .2s ease,box-shadow .2s ease,background .2s ease}
+.rp select:focus,.rp input:focus,.rp-search:focus{border-color:var(--c1);background:rgba(34,211,238,.06);box-shadow:0 0 0 3px rgba(34,211,238,.14)}
+.rp select option{background:#0e1633;color:var(--ink)}
+.rp input::placeholder{color:#5f6f99}
+.rep-table input:not([type=checkbox]){width:100%;box-sizing:border-box;background:rgba(255,255,255,.03);border-color:rgba(148,163,255,.12)}
+.rep-table input.rep-num{max-width:84px;text-align:right;font-family:var(--mono)}
+.rp input[type=checkbox]{width:16px;height:16px;accent-color:#22d3ee}
+.rp-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 12px}
+.rp-search{flex:1 1 240px;padding:9px 12px 9px 34px;border-radius:11px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238ea0c8' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:11px center}
+.rp-dirty{color:#fcd34d;font:700 12px var(--mono);letter-spacing:.04em;padding:4px 10px;border-radius:999px;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);animation:rpPulse2 1.6s ease-in-out infinite}
+@keyframes rpPulse2{50%{box-shadow:0 0 14px -2px rgba(251,191,36,.6)}}
+/* alertas */
+.rp-alerts{display:grid;gap:8px}
+.rp-alert{display:flex;gap:14px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer;background:rgba(255,255,255,.025);text-align:left;font:inherit;width:100%;color:var(--ink);transition:all .2s ease}
+.rp-alert:hover{border-color:rgba(34,211,238,.45);background:rgba(34,211,238,.05);transform:translateX(2px)}
+.rp-alert i{width:10px;height:10px;border-radius:50%;flex:none;box-shadow:0 0 0 4px rgba(255,255,255,.04),0 0 14px currentColor}
+.rp-alert b{color:#fff;font-size:14px}.rp-alert span{color:var(--mut);font-size:12px;display:block;margin-top:2px}
+.rp-alert em{margin-left:auto;font-style:normal;color:var(--c1);font:700 12px var(--mono);white-space:nowrap;letter-spacing:.03em}
+.rp-ok-box{display:flex;gap:10px;align-items:center;padding:14px 16px;border-radius:14px;background:rgba(52,211,153,.08);border:1px solid rgba(52,211,153,.3);color:#6ee7b7;font-weight:650;box-shadow:inset 0 0 24px -12px rgba(52,211,153,.6)}
+.rp-months{display:flex;flex-wrap:wrap;gap:6px}.rp-chip{padding:4px 11px;border-radius:999px;font:600 11.5px var(--mono);letter-spacing:.02em}
+.rp-drag{outline:2px dashed var(--c1);outline-offset:-8px;box-shadow:0 0 0 6px rgba(34,211,238,.1),0 30px 80px -30px rgba(34,211,238,.6)}
+.rp-empty{padding:30px;text-align:center;color:var(--mut);font-size:13px}
+.rp-warnbox{background:rgba(251,191,36,.05)!important;border-color:rgba(251,191,36,.28)!important}
+@media(prefers-reduced-motion:reduce){.rp *,.rp:before,.rp-hero:after{animation:none!important;transition:none!important}}
+@media(max-width:900px){.rp{padding:12px;border-radius:18px}.rp-layout{grid-template-columns:1fr}.rp-nav{position:static;display:flex;overflow-x:auto;gap:4px}.rp-nav h6,.rp-nav .rep-note{display:none}.rp-nav button{white-space:nowrap;width:auto}.rp-nav button.on:before{display:none}.rp-grid{grid-template-columns:1fr}.rp-hero{padding:18px}.rp-hero h1{font-size:26px}}
+.rep-wrap{display:grid;gap:16px}.rp [hidden]{display:none!important}.rp input.rp-search{padding-left:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238ea0c8' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:11px center}.rep-table tbody tr:hover{background:transparent}`;
     document.head.append(s);
   }
   function setBusy(on, text) { REP.busy = on; const b = qs('#repBusy'); if (b) { b.hidden = !on; b.textContent = text || 'Processando…'; } qsa('.rp button, .rp input, .rp select').forEach(x => { if (x.dataset.keep !== '1') x.disabled = on; }); }
   function msg(text, kind) { const m = qs('#repMsg'); if (m) { m.className = 'rep-msg rep-tag rep-' + (kind || 'info'); m.textContent = text; m.hidden = !text; } }
   function table(headers, rows, foot) {
-    return `<div class="rep-scroll"><table class="rep-table"><thead><tr>${headers.map(x => `<th class="${x.n ? 'n' : ''}">${h(x.t || x)}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${headers.length}" style="color:#6d7e95">Nada para mostrar.</td></tr>`}</tbody>${foot ? `<tfoot><tr>${foot}</tr></tfoot>` : ''}</table></div>`;
+    return `<div class="rep-scroll"><table class="rep-table"><thead><tr>${headers.map(x => `<th class="${x.n ? 'n' : ''}">${h(x.t || x)}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${headers.length}" style="color:#8ea0c8">Nada para mostrar.</td></tr>`}</tbody>${foot ? `<tfoot><tr>${foot}</tr></tfoot>` : ''}</table></div>`;
   }
   function copyTsv(rows) { const t = rows.map(r => r.map(v => typeof v === 'number' ? String(r2(v)).replace('.', ',') : String(v == null ? '' : v)).join('\t')).join('\n'); navigator.clipboard?.writeText(t).then(() => msg('Tabela copiada. É só colar no Excel.', 'ok'), () => msg('Não consegui copiar automaticamente.', 'warn')); }
   function go(sec, sub) { REP.tab = sec; if (sub) REP.sub = sub; render(); const m = qs('.rp-main'); if (m && m.scrollIntoView) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
@@ -7899,14 +7980,14 @@ async function openLogMontage(id) {
     const comAno = linhas.filter(l => String(l.pagamento).startsWith(yr)).reduce((s, l) => s + num(l.comissao), 0);
     const totalRep = div.people.reduce((s, p) => s + p.total, 0);
     c.innerHTML = `<div class="rp" id="rpRoot">
-      <section class="rp-hero"><div class="rp-hero-head"><div><span class="rp-eyebrow">Comissões de representação</span><h1>Representação</h1><p>De Heus e outras representadas · conferência, parcelas a receber e repasse aos RCAs</p></div>
+      <section class="rp-hero"><div class="rp-hero-head"><div><span class="rp-eyebrow">Comissões de representação</span><h1>Representação</h1><p>De Heus e outras representadas · conferência, parcelas a receber e repasse aos RCAs</p><span class="rp-live">● dados carregados às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · ${(REP.data.notas || []).length} NFs · ${(REP.data.linhas || []).length} linhas de relatório</span></div>
         <div class="rp-actions"><button class="rp-btn light" id="rpUpXml" title="Pode escolher vários XMLs de uma vez">${icon(ICONS.xml)} Enviar XML das notas</button><button class="rp-btn gold" id="rpUpRel">${icon(ICONS.rel)} Enviar relatório De Heus</button>
         <input type="file" id="repXml" accept=".xml,text/xml" multiple hidden><input type="file" id="repRel" accept=".xlsx" hidden></div></div>
         <div class="rp-hero-kpis">
-          <div class="rp-hk"><small>Comissão recebida em ${yr}</small><b>${brl(comAno)}</b><span>${(REP.data.relatorios || []).length} relatório(s) enviados</span></div>
-          <div class="rp-hk"><small>A repassar em ${h(monthLabel(REP.month))}</small><b>${brl(totalRep)}</b><span>${div.people.length} pessoa(s)</span></div>
-          <div class="rp-hk"><small>Parcelas a receber (XML)</small><b>${brl(fut.reduce((s, r) => s + r.valor, 0))}</b><span>comissão estimada ${brl(fut.reduce((s, r) => s + (r.comissao || 0), 0))}</span></div>
-          <div class="rp-hk"><small>Pendências</small><b>${P.length}</b><span>${P.length ? 'veja no Painel' : 'tudo em dia'}</span></div>
+          <div class="rp-hk"><small>Comissão recebida em ${yr}</small><b data-count="${comAno}">${brl(comAno)}</b><span>${(REP.data.relatorios || []).length} relatório(s) enviados</span></div>
+          <div class="rp-hk"><small>A repassar em ${h(monthLabel(REP.month))}</small><b data-count="${totalRep}">${brl(totalRep)}</b><span>${div.people.length} pessoa(s)</span></div>
+          <div class="rp-hk"><small>Parcelas a receber (XML)</small><b data-count="${fut.reduce((s, r) => s + r.valor, 0)}">${brl(fut.reduce((s, r) => s + r.valor, 0))}</b><span>comissão estimada ${brl(fut.reduce((s, r) => s + (r.comissao || 0), 0))}</span></div>
+          <div class="rp-hk"><small>Pendências</small><b data-count="${P.length}" data-int="1">${P.length}</b><span>${P.length ? 'veja no Painel' : 'tudo em dia'}</span></div>
         </div></section>
       <div class="rp-status">${REP.hidden.length || REP.showHidden ? `<span class="rep-tag ${REP.showHidden ? 'rep-warn' : 'rep-info'}" title="${h(REP.hidden.join(' · '))}">${REP.showHidden ? 'Mostrando também os clientes ocultos' : 'Ocultando ' + REP.hidden.length + ' cliente(s) (ex.: compras diretas da Rebanho). Os dados continuam salvos.'}</span><button class="rp-btn ghost mini" id="rpToggleHidden" data-keep="1">${REP.showHidden ? 'Ocultar de novo' : 'Mostrar ocultos'}</button>` : ''}<span id="repBusy" class="rep-msg rep-tag rep-info" hidden></span><span id="repMsg" class="rep-msg" hidden></span></div>
       <div class="rp-layout"><nav class="rp-nav">${SECTIONS.map(([g, items]) => `<h6>${g}</h6>` + items.map(([k, t]) => `<button data-sec="${k}" class="${REP.tab === k ? 'on' : ''}">${icon(ICONS[k])}<span>${t}</span>${badge[k] ? `<span class="rp-badge">${badge[k]}</span>` : ''}</button>`).join('')).join('')}
@@ -7927,6 +8008,14 @@ async function openLogMontage(id) {
       if (xml.length) uploadXml(xml); else if (xl.length) uploadReport(xl); else msg('Arraste arquivos .xml (notas) ou .xlsx (relatório da De Heus).', 'warn');
     };
     R[REP.tab](qs('#repBody'), P);
+    countUp();
+  }
+  // Números do topo sobem de zero até o valor (só na primeira abertura, para não cansar a vista).
+  function countUp() {
+    if (REP.counted || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return; REP.counted = true;
+    qsa('.rp-hk b[data-count]').forEach(el => { const end = num(el.dataset.count), isInt = el.dataset.int === '1', t0 = performance.now(), dur = 1100;
+      const step = t => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3), v = end * e; el.textContent = isInt ? String(Math.round(v)) : brl(v); if (k < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step); });
   }
 
   async function uploadXml(files) {
@@ -7974,7 +8063,7 @@ async function openLogMontage(id) {
     const fMonths = Array.from(fm.keys()).sort().slice(0, 8);
     const div = division(REP.month);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>O que precisa de atenção</h3><p class="rep-sub">Clique num item para ir direto ao lugar certo.</p></div></div>
-        ${P.length ? `<div class="rp-alerts">${P.map((p, i) => `<button class="rp-alert" data-i="${i}"><i style="background:${p.cor}"></i><div><b>${h(p.t)}</b><span>${h(p.d)}</span></div><em>Resolver →</em></button>`).join('')}</div>` : '<div class="rp-ok-box">✓ Tudo em dia: relatórios, notas e cadastros conferem.</div>'}
+        ${P.length ? `<div class="rp-alerts">${P.map((p, i) => `<button class="rp-alert" data-i="${i}"><i style="background:${p.cor};color:${p.cor}"></i><div><b>${h(p.t)}</b><span>${h(p.d)}</span></div><em>Resolver →</em></button>`).join('')}</div>` : '<div class="rp-ok-box">✓ Tudo em dia: relatórios, notas e cadastros conferem.</div>'}
         ${cov.have.length ? `<div style="margin-top:14px"><small class="rep-note" style="display:block;margin-bottom:6px">Meses com relatório da De Heus (pela data de pagamento)</small><div class="rp-months">${monthsBetween(cov.have[0], cov.missing.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : cov.have[cov.have.length - 1]).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div></div>` : ''}</div>
       <div class="rp-grid">
         <div class="rep-card wide"><h3>Comissão recebida por mês</h3><p class="rep-sub">Comissão da De Heus pela data em que o cliente pagou.</p><div class="rp-chart"><canvas id="rpChMes"></canvas></div></div>
@@ -7986,9 +8075,9 @@ async function openLogMontage(id) {
     qsa('.rp-alert', body).forEach(b => b.onclick = () => { const p = P[+b.dataset.i]; go(p.go, p.sub); });
     chart('rpChMes', 'bar', months.map(monthLabel), [{ label: 'Comissão', data: months.map(m => r2(byMonth.get(m))) }]);
     chart('rpChLinha', 'doughnut', lines.map(x => LN[x[0]] || x[0]), [{ data: lines.map(x => r2(x[1])) }]);
-    chart('rpChCli', 'bar', top.map(x => cut(x[0], 26)), [{ label: 'Comissão', data: top.map(x => r2(x[1])), backgroundColor: '#3E69B4' }], { horizontal: true });
-    chart('rpChRec', 'bar', fMonths.map(monthLabel), [{ label: 'Valor das parcelas', data: fMonths.map(m => r2(fm.get(m).v)), backgroundColor: '#9cb6dc' }, { label: 'Comissão estimada', data: fMonths.map(m => r2(fm.get(m).c)), backgroundColor: '#14275c' }]);
-    chart('rpChRep', 'bar', div.people.slice(0, 12).map(p => cut(p.pessoa, 22)), [{ label: 'Repasse', data: div.people.slice(0, 12).map(p => p.total), backgroundColor: '#25836D' }], { horizontal: true });
+    chart('rpChCli', 'bar', top.map(x => cut(x[0], 26)), [{ label: 'Comissão', data: top.map(x => r2(x[1])), backgroundColor: '#22d3ee' }], { horizontal: true });
+    chart('rpChRec', 'bar', fMonths.map(monthLabel), [{ label: 'Valor das parcelas', data: fMonths.map(m => r2(fm.get(m).v)), backgroundColor: '#6366f1' }, { label: 'Comissão estimada', data: fMonths.map(m => r2(fm.get(m).c)), backgroundColor: '#22d3ee' }]);
+    chart('rpChRep', 'bar', div.people.slice(0, 12).map(p => cut(p.pessoa, 22)), [{ label: 'Repasse', data: div.people.slice(0, 12).map(p => p.total), backgroundColor: '#34d399' }], { horizontal: true });
   }
 
   function reportSelect(id) {
@@ -8029,7 +8118,7 @@ async function openLogMontage(id) {
     const f = REP.concFilter || 'todos', rows = f === 'todos' ? all : all.filter(r => r.status === f);
     const cnt = k => all.filter(r => r.status === k).length, total = all.reduce((s, r) => s + r.comissao, 0);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Conferência do relatório</h3><p class="rep-sub">Cada parcela paga no relatório da De Heus comparada com o XML da nota.</p></div><div class="rep-row">${reportSelect('repOcp')}</div></div>
-      <div class="rep-kpis"><div class="rep-kpi"><small>Comissão do relatório</small><b>${brl(total)}</b><div class="rep-note">${h(rep.periodo || '')} · ${num(rep.linhas)} linhas</div></div><div class="rep-kpi"><small>Conferem</small><b style="color:#1d6b38">${cnt('ok')}</b></div><div class="rep-kpi"><small>NF não enviada / a revisar</small><b style="color:#7a5600">${cnt('warn')}</b></div><div class="rep-kpi"><small>Divergências</small><b style="color:#9a2318">${cnt('bad')}</b></div></div>
+      <div class="rep-kpis"><div class="rep-kpi"><small>Comissão do relatório</small><b>${brl(total)}</b><div class="rep-note">${h(rep.periodo || '')} · ${num(rep.linhas)} linhas</div></div><div class="rep-kpi"><small>Conferem</small><b style="color:#6ee7b7">${cnt('ok')}</b></div><div class="rep-kpi"><small>NF não enviada / a revisar</small><b style="color:#fcd34d">${cnt('warn')}</b></div><div class="rep-kpi"><small>Divergências</small><b style="color:#fda4af">${cnt('bad')}</b></div></div>
       <div class="rep-tabs" style="margin:14px 0 10px">${[['todos', 'Todas'], ['bad', 'Divergências'], ['warn', 'A revisar'], ['ok', 'Conferem'], ['info', 'Devoluções']].map(([k, t]) => `<button data-f="${k}" class="${f === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       ${table(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, 'Vencimento', 'Pagamento', { t: 'Valor pago', n: 1 }, { t: 'Comissão', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.fatura)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor_fatura)}</td><td>${dbr(r.vencimento)}</td><td>${dbr(r.pagamento)}</td><td class="n">${brl(r.valor_pago)}</td><td class="n">${brl(r.comissao)}</td><td><span class="rep-tag rep-${r.status}">${h(r.msg)}</span></td></tr>`), `<td colspan="7">Total</td><td class="n">${brl(rows.reduce((s, r) => s + r.comissao, 0))}</td><td></td>`)}
       <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyConc">Copiar para o Excel</button></div></div>`;
@@ -8045,16 +8134,16 @@ async function openLogMontage(id) {
       const byMonth = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = byMonth.get(m) || { v: 0, c: 0, n: 0 }; o.v += r.valor; o.c += r.comissao || 0; o.n++; byMonth.set(m, o); });
       const ms = Array.from(byMonth.keys()).sort();
       body.innerHTML = `${tabs}<div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Parcelas dos XMLs que ainda não apareceram pagas em nenhum relatório. A comissão é estimada com o percentual que a nota (ou o cliente) já teve.</p>
-        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#9a2318">${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div></div>
+        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#fda4af">${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div></div>
         <div class="rp-chart" style="margin-top:14px;height:230px"><canvas id="rpChRec2"></canvas></div>
         <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.situacao === 'A vencer' ? 'info' : 'warn'}">${h(r.situacao)}</span></td></tr>`))}</div>
         <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyParc">Copiar para o Excel</button></div></div>`;
-      chart('rpChRec2', 'bar', ms.map(monthLabel), [{ label: 'Valor das parcelas', data: ms.map(m => r2(byMonth.get(m).v)), backgroundColor: '#9cb6dc' }, { label: 'Comissão estimada', data: ms.map(m => r2(byMonth.get(m).c)), backgroundColor: '#14275c' }]);
+      chart('rpChRec2', 'bar', ms.map(monthLabel), [{ label: 'Valor das parcelas', data: ms.map(m => r2(byMonth.get(m).v)), backgroundColor: '#6366f1' }, { label: 'Comissão estimada', data: ms.map(m => r2(byMonth.get(m).c)), backgroundColor: '#22d3ee' }]);
       qs('#repCopyParc').onclick = () => copyTsv([['NF', 'Cliente', 'Parcela', 'Vencimento', 'Valor', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, r.parcela, dbr(r.vencimento), r.valor, r.comissao == null ? '' : r.comissao, r.situacao])));
     } else {
       const rows = openWithoutXml(), firm = rows.filter(r => r.situ === 'aberto'), late = rows.filter(r => r.situ === 'vencida'), doubt = rows.filter(r => r.situ === 'conferir');
       body.innerHTML = `${tabs}<div class="rep-card"><h3>Notas com saldo em aberto sem XML</h3><p class="rep-sub">Notas que aparecem nos relatórios da De Heus com parte ainda não paga, mas cujo XML não foi enviado. Suba o XML delas para acompanhar cada parcela.</p>
-        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(firm, 'saldo'))}</b><div class="rep-note">${firm.length} nota(s) · comissão est. ${brl(sum(firm, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#9a2318">${brl(sum(late, 'saldo'))}</b><div class="rep-note">${late.length} nota(s) · confira com a De Heus</div></div><div class="rep-kpi"><small>A conferir</small><b style="color:#7a5600">${brl(sum(doubt, 'saldo'))}</b><div class="rep-note">${doubt.length} nota(s) que podem ter sido pagas em meses sem relatório</div></div></div>
+        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(firm, 'saldo'))}</b><div class="rep-note">${firm.length} nota(s) · comissão est. ${brl(sum(firm, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#fda4af">${brl(sum(late, 'saldo'))}</b><div class="rep-note">${late.length} nota(s) · confira com a De Heus</div></div><div class="rep-kpi"><small>A conferir</small><b style="color:#fcd34d">${brl(sum(doubt, 'saldo'))}</b><div class="rep-note">${doubt.length} nota(s) que podem ter sido pagas em meses sem relatório</div></div></div>
         <div style="margin-top:14px">${table(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, { t: 'Pago nos relatórios', n: 1 }, { t: 'Saldo', n: 1 }, { t: 'Parcelas vistas', n: 1 }, 'Último pagamento', { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor)}</td><td class="n">${brl(r.pago)}</td><td class="n"><b>${brl(r.saldo)}</b></td><td class="n">${r.estimadas == null ? r.vistas + ' (parcial)' : r.vistas + ' de ~' + r.estimadas}</td><td>${dbr(r.ultimo)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td>${r.situ === 'conferir' ? `<span class="rep-tag rep-warn" title="Pode ter sido paga nesse mês">Conferir: falta relatório de ${h(r.conferir.map(monthLabel).join(', '))}</span>` : r.situ === 'vencida' ? '<span class="rep-tag rep-bad">Vencida sem pagamento · falta XML</span>' : '<span class="rep-tag rep-info">A vencer · falta XML</span>'}</td></tr>`))}</div>
         <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyNox">Copiar para o Excel</button><button class="rp-btn pri" id="repNoxUp">${icon(ICONS.xml)} Enviar XMLs</button></div></div>`;
       qs('#repCopyNox').onclick = () => copyTsv([['NF', 'Cliente', 'Emissão', 'Valor NF', 'Pago nos relatórios', 'Saldo', 'Parcelas vistas', 'Último pagamento', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, dbr(r.emissao), r.valor, r.pago, r.saldo, r.estimadas == null ? r.vistas + ' (parcial)' : r.vistas + ' de ~' + r.estimadas, dbr(r.ultimo), r.comissao == null ? '' : r.comissao, r.situ === 'conferir' ? 'Conferir: falta relatório de ' + r.conferir.map(monthLabel).join(', ') : r.situ === 'vencida' ? 'Vencida sem pagamento' : 'A vencer'])));
@@ -8137,7 +8226,7 @@ async function openLogMontage(id) {
     const rows = (REP.data.cadastro || []).slice(), missing = missingRules();
     const line = r => `<tr><td><input list="rpCli" data-f="cliente" value="${h(r.cliente || '')}" style="min-width:200px"></td><td><input data-f="linha" value="${h(r.linha || '*')}" style="max-width:70px"></td><td><input list="rpPessoas" data-f="rca" value="${h(r.rca || '')}" style="min-width:130px"></td><td><input class="rep-num" data-f="pct_rca" value="${r.pct_rca != null && r.pct_rca !== '' ? h(String(num(r.pct_rca)).replace('.', ',')) : '25'}"></td><td><input list="rpSup" data-f="supervisor" value="${h(r.supervisor || '')}" style="min-width:130px"></td><td><input class="rep-num" data-f="pct_supervisor" value="${r.pct_supervisor != null && r.pct_supervisor !== '' ? h(String(num(r.pct_supervisor)).replace('.', ',')) : ''}"></td><td><input data-f="observacao" value="${h(r.observacao || '')}"></td><td><button class="rp-btn ghost mini rep-del">×</button></td></tr>`;
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Regras de divisão: cliente + linha → RCA e supervisor</h3><p class="rep-sub">É o que define o repasse. <b>Linha</b> é o começo da "Categoria de venda" do relatório (SUI = suínos, RUM = ruminantes…); use <b>*</b> para todas. Uma linha específica vale no lugar do "*". Se o mesmo cliente e linha tiverem mais de um RCA, todos recebem.</p></div><span class="rp-dirty" id="rpDirty" hidden>Alterações não salvas</span></div>
-      ${missing.length ? `<div class="rep-card" style="background:#fffaf0;border-color:#f3dfb0;margin-bottom:14px"><h3>Clientes dos relatórios sem regra (${missing.length})</h3><p class="rep-sub">Clique em "Adicionar" para criar a regra. RCA, supervisor e % vêm do pré-cadastro do cliente e das pessoas, quando existirem.</p>${table(['Cliente', 'Linha', { t: 'Comissão De Heus (todos os relatórios)', n: 1 }, ''], missing.map(([k, v]) => { const [c, lin] = k.split('|'); return `<tr><td>${h(c)}</td><td>${h(lin || '—')}</td><td class="n">${brl(v)}</td><td><button class="rp-btn ghost mini rep-addmiss" data-c="${h(c)}" data-l="${h(lin || '*')}">Adicionar</button></td></tr>`; }))}<div class="rep-row" style="margin-top:8px"><button class="rp-btn ghost" id="rpAddAll">Adicionar todos (linha *)</button></div></div>` : ''}
+      ${missing.length ? `<div class="rep-card rp-warnbox" style="margin-bottom:14px"><h3>Clientes dos relatórios sem regra (${missing.length})</h3><p class="rep-sub">Clique em "Adicionar" para criar a regra. RCA, supervisor e % vêm do pré-cadastro do cliente e das pessoas, quando existirem.</p>${table(['Cliente', 'Linha', { t: 'Comissão De Heus (todos os relatórios)', n: 1 }, ''], missing.map(([k, v]) => { const [c, lin] = k.split('|'); return `<tr><td>${h(c)}</td><td>${h(lin || '—')}</td><td class="n">${brl(v)}</td><td><button class="rp-btn ghost mini rep-addmiss" data-c="${h(c)}" data-l="${h(lin || '*')}">Adicionar</button></td></tr>`; }))}<div class="rep-row" style="margin-top:8px"><button class="rp-btn ghost" id="rpAddAll">Adicionar todos (linha *)</button></div></div>` : ''}
       <div class="rp-toolbar"><input class="rp-search" id="rpFilter" placeholder="Filtrar por cliente, RCA ou supervisor…" data-keep="1"><button class="rp-btn ghost" id="repAddCad">+ Nova regra</button><button class="rp-btn pri" id="repSaveCad">Salvar regras</button></div>
       <div id="repCad">${table(['Cliente (como vem no relatório)', 'Linha', 'RCA', { t: '% RCA', n: 1 }, 'Supervisor', { t: '% Superv.', n: 1 }, 'Observação', ''], rows.map(line))}</div></div>`;
     const tbody = qs('#repCad tbody'), empty = tbody.querySelector('td[colspan]'); if (empty) empty.parentElement.remove();
@@ -8179,7 +8268,7 @@ async function openLogMontage(id) {
     document.title = 'Rebanho · Representação';
     const set = (sel, t) => { const el = qs(sel); if (el) el.textContent = t; };
     set('#pageTitle', 'Representação'); set('#pageSubtitle', 'Comissões De Heus e outras representadas'); set('#activeMenuLabel', 'Representação');
-    REP.data = null; REP.tab = 'painel'; REP.q = '';
+    REP.data = null; REP.tab = 'painel'; REP.q = ''; REP.counted = false;
     await render();
   };
 })();
