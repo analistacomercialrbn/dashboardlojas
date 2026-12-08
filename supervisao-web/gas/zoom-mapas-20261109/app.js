@@ -7573,6 +7573,9 @@ async function openLogMontage(id) {
   }
   function openParcels() {
     const paid = paidMap(), today = todayIso(), out = [];
+    // Período coberto pelos relatórios enviados (datas de pagamento): só cobra parcela vencida dentro dele.
+    const pays = (REP.data.linhas || []).map(l => String(l.pagamento || '')).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
+    const cover = pays.length ? { ini: pays[0].slice(0, 8) + '01', fim: pays[pays.length - 1] } : null;
     const clientPct = new Map(); (REP.data.linhas || []).forEach(l => { const k = norm(l.cliente); const o = clientPct.get(k) || { c: 0, v: 0, seen: new Set() }; o.c += num(l.comissao); const key = l.fatura + '|' + l.vencimento + '|' + l.valor_pago; if (!o.seen.has(key)) { o.seen.add(key); o.v += num(l.valor_pago); } clientPct.set(k, o); });
     (REP.data.notas || []).forEach(n => {
       const ps = (REP.data.parcelas || []).filter(p => String(p.chave) === String(n.chave)), info = paid.get(nfKey(n.numero));
@@ -7580,7 +7583,12 @@ async function openLogMontage(id) {
       ps.forEach(p => {
         const hit = info && Array.from(info.venc.values()).find(v => Math.abs(daysBetween(v.vencimento, p.vencimento)) <= 5 && Math.abs(v.valor - num(p.valor)) <= Math.max(1, num(p.valor) * 0.002));
         if (hit) return;
-        out.push({ nf: n.numero, cliente: n.cliente, emissao: n.emissao, parcela: p.parcela + '/' + ps.length, vencimento: p.vencimento, valor: num(p.valor), situacao: p.vencimento < today ? 'Vencida, sem pagamento nos relatórios' : 'A vencer', comissao: rate == null ? null : num(p.valor) * rate });
+        let situacao = 'A vencer', alerta = false;
+        if (!cover) situacao = p.vencimento < today ? 'Vencida (nenhum relatório enviado para conferir)' : 'A vencer';
+        else if (p.vencimento < cover.ini) situacao = 'Anterior aos relatórios enviados';
+        else if (p.vencimento > cover.fim) situacao = p.vencimento < today ? 'Aguardando o próximo relatório' : 'A vencer';
+        else { situacao = 'Vencida, sem pagamento nos relatórios'; alerta = true; }
+        out.push({ nf: n.numero, cliente: n.cliente, emissao: n.emissao, parcela: p.parcela + '/' + ps.length, vencimento: p.vencimento, valor: num(p.valor), situacao, alerta, comissao: rate == null ? null : num(p.valor) * rate });
       });
     });
     return out.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
@@ -7740,13 +7748,13 @@ async function openLogMontage(id) {
     qs('#repCopyConc').onclick = () => copyTsv([['NF', 'Cliente', 'Emissão', 'Valor NF', 'Vencimento', 'Pagamento', 'Valor pago', 'Comissão', 'Situação']].concat(rows.map(r => [r.fatura, r.cliente, dbr(r.emissao), r.valor_fatura, dbr(r.vencimento), dbr(r.pagamento), r.valor_pago, r.comissao, r.msg])));
   }
   function renderParcelas(body) {
-    const rows = openParcels(), venc = rows.filter(r => r.situacao !== 'A vencer'), fut = rows.filter(r => r.situacao === 'A vencer');
+    const rows = openParcels(), venc = rows.filter(r => r.alerta), fut = rows.filter(r => r.situacao === 'A vencer' || r.situacao === 'Aguardando o próximo relatório'), ant = rows.filter(r => r.situacao === 'Anterior aos relatórios enviados');
     const sum = (a, k) => a.reduce((s, r) => s + (num(r[k]) || 0), 0);
     const byMonth = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = byMonth.get(m) || { v: 0, c: 0, n: 0 }; o.v += r.valor; o.c += r.comissao || 0; o.n++; byMonth.set(m, o); });
     body.innerHTML = `<div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Parcelas dos XMLs que ainda não apareceram pagas em nenhum relatório. A comissão é estimada com o percentual que a nota (ou o cliente) já teve.</p>
-      <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b>${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div></div>
+      <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b>${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas no período dos relatórios · confira com a De Heus</div></div><div class="rep-kpi"><small>Anteriores aos relatórios</small><b>${brl(sum(ant, 'valor'))}</b><div class="rep-note">${ant.length} parcelas · suba os relatórios antigos para conferir</div></div></div>
       ${byMonth.size ? `<div style="margin-top:14px">${table(['Mês de vencimento', { t: 'Parcelas', n: 1 }, { t: 'Valor', n: 1 }, { t: 'Comissão estimada', n: 1 }], Array.from(byMonth.entries()).sort().map(([m, o]) => `<tr><td>${monthLabel(m)}</td><td class="n">${o.n}</td><td class="n">${brl(o.v)}</td><td class="n">${brl(o.c)}</td></tr>`))}</div>` : ''}
-      <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.situacao === 'A vencer' ? 'info' : 'warn'}">${h(r.situacao)}</span></td></tr>`))}</div>
+      <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.alerta ? 'bad' : (r.situacao === 'Anterior aos relatórios enviados' ? 'warn' : 'info')}">${h(r.situacao)}</span></td></tr>`))}</div>
       <div class="rep-row" style="margin-top:10px"><button class="btn ghost" id="repCopyParc">Copiar para o Excel</button></div></div>`;
     qs('#repCopyParc').onclick = () => copyTsv([['NF', 'Cliente', 'Parcela', 'Vencimento', 'Valor', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, r.parcela, dbr(r.vencimento), r.valor, r.comissao == null ? '' : r.comissao, r.situacao])));
   }
