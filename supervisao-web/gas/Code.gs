@@ -5871,7 +5871,7 @@ const REP_SHEETS = {
   linhas: ['ocp', 'fatura', 'emissao', 'conta', 'cliente', 'valor_fatura', 'pagamento', 'vencimento', 'valor_pago', 'item', 'produto', 'categoria', 'valor_item', 'comissao', 'pct'],
   cadastro: ['cliente', 'linha', 'rca', 'pct_rca', 'supervisor', 'pct_supervisor', 'observacao'],
   outras: ['pagamento_rca', 'pessoa', 'representada', 'valor', 'observacao'],
-  clientes: ['conta', 'nome', 'documento', 'cidade', 'uf', 'rca', 'supervisor', 'observacao', 'ativo'],
+  clientes: ['conta', 'nome', 'documento', 'cidade', 'uf', 'rca', 'supervisor', 'observacao', 'ativo', 'ocultar'],
   pessoas: ['nome', 'funcao', 'supervisor', 'pct_padrao', 'observacao', 'ativo'],
   representadas: ['nome', 'cnpj', 'pct_padrao', 'observacao', 'ativo']
 };

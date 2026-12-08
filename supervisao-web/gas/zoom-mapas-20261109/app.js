@@ -7671,8 +7671,8 @@ async function openLogMontage(id) {
 
   /* ───────── cadastros (pré-cadastro) ───────── */
   const TABLES = {
-    clientes: { title: 'Clientes', sub: 'Pré-cadastro dos clientes da representação. O nome deve ficar igual ao que vem no relatório da De Heus.', key: 'nome',
-      cols: [{ f: 'conta', t: 'Código De Heus', w: 110 }, { f: 'nome', t: 'Nome (como vem no relatório)', w: 240 }, { f: 'documento', t: 'CNPJ / CPF', w: 140 }, { f: 'cidade', t: 'Cidade', w: 130 }, { f: 'uf', t: 'UF', w: 50 }, { f: 'rca', t: 'RCA', list: 'rpPessoas', w: 130 }, { f: 'supervisor', t: 'Supervisor', list: 'rpSup', w: 130 }, { f: 'observacao', t: 'Observação', w: 160 }, { f: 'ativo', t: 'Ativo', type: 'check' }] },
+    clientes: { title: 'Clientes', sub: 'Pré-cadastro dos clientes da representação. O nome deve ficar igual ao que vem no relatório da De Heus. Marque "Ocultar" para tirar o cliente de todas as contas sem apagar os dados (ex.: compras diretas da Rebanho).', key: 'nome',
+      cols: [{ f: 'conta', t: 'Código De Heus', w: 110 }, { f: 'nome', t: 'Nome (como vem no relatório)', w: 240 }, { f: 'documento', t: 'CNPJ / CPF', w: 140 }, { f: 'cidade', t: 'Cidade', w: 130 }, { f: 'uf', t: 'UF', w: 50 }, { f: 'rca', t: 'RCA', list: 'rpPessoas', w: 130 }, { f: 'supervisor', t: 'Supervisor', list: 'rpSup', w: 130 }, { f: 'observacao', t: 'Observação', w: 160 }, { f: 'ativo', t: 'Ativo', type: 'check' }, { f: 'ocultar', t: 'Ocultar', type: 'check', off: true }] },
     pessoas: { title: 'RCAs e supervisores', sub: 'Quem recebe parte da comissão. O % padrão já vem preenchido quando você cria uma regra de divisão.', key: 'nome',
       cols: [{ f: 'nome', t: 'Nome', w: 180 }, { f: 'funcao', t: 'Função', type: 'select', opts: ['RCA', 'Supervisor', 'Outro'] }, { f: 'supervisor', t: 'Supervisor (do RCA)', list: 'rpSup', w: 150 }, { f: 'pct_padrao', t: '% padrão', type: 'num' }, { f: 'observacao', t: 'Observação', w: 200 }, { f: 'ativo', t: 'Ativo', type: 'check' }] },
     representadas: { title: 'Representadas', sub: 'Empresas que a Rebanho representa. Aparecem na lista de valores do repasse.', key: 'nome',
@@ -7793,9 +7793,29 @@ async function openLogMontage(id) {
   function copyTsv(rows) { const t = rows.map(r => r.map(v => typeof v === 'number' ? String(r2(v)).replace('.', ',') : String(v == null ? '' : v)).join('\t')).join('\n'); navigator.clipboard?.writeText(t).then(() => msg('Tabela copiada. É só colar no Excel.', 'ok'), () => msg('Não consegui copiar automaticamente.', 'warn')); }
   function go(sec, sub) { REP.tab = sec; if (sub) REP.sub = sub; render(); const m = qs('.rp-main'); if (m && m.scrollIntoView) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
+  // Clientes ocultos: os dados continuam salvos na planilha, mas saem de todas as contas e telas.
+  // As compras diretas da própria Rebanho já vêm ocultas, a não ser que o cadastro diga o contrário.
+  const HIDE_DEFAULT = ['REBANHO SOLUCOES'];
+  const sameName = (a, b) => a && b && (a === b || a.startsWith(b) || b.startsWith(a));
+  const yes = v => /^(sim|s|1|true|x)$/i.test(String(v == null ? '' : v).trim());
+  function isHidden(nome) {
+    const n = norm(nome); if (!n) return false;
+    const row = ((REP.raw || REP.data || {}).clientes || []).find(c => sameName(norm(c.nome), n));
+    if (row && String(row.ocultar || '').trim() !== '') return yes(row.ocultar);
+    return HIDE_DEFAULT.some(k => n.startsWith(k));
+  }
+  function applyHidden() {
+    const raw = REP.raw, hid = new Map();
+    const keep = nome => { if (!isHidden(nome)) return true; hid.set(nome, true); return false; };
+    const linhas = (raw.linhas || []).filter(l => keep(l.cliente)), notas = (raw.notas || []).filter(n => keep(n.cliente));
+    const chaves = new Set(notas.map(n => String(n.chave)));
+    REP.hidden = Array.from(hid.keys()).sort();
+    REP.data = REP.showHidden ? raw : Object.assign({}, raw, { linhas, notas, parcelas: (raw.parcelas || []).filter(p => chaves.has(String(p.chave))) });
+  }
+  const repTotal = r => (REP.data.linhas || []).filter(l => String(l.ocp) === String(r.ocp)).reduce((s, l) => s + num(l.comissao), 0);
   async function load() {
     setBusy(true, 'Carregando dados da representação…');
-    try { REP.data = await call('load'); }
+    try { REP.raw = await call('load'); applyHidden(); }
     catch (e) { qs('#content').innerHTML = `<div class="panel">Não foi possível abrir a Representação: ${h(e.message)}</div>`; return false; }
     finally { setBusy(false); }
     const reps = (REP.data.relatorios || []).slice().sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)));
@@ -7826,11 +7846,12 @@ async function openLogMontage(id) {
           <div class="rp-hk"><small>Parcelas a receber (XML)</small><b>${brl(fut.reduce((s, r) => s + r.valor, 0))}</b><span>comissão estimada ${brl(fut.reduce((s, r) => s + (r.comissao || 0), 0))}</span></div>
           <div class="rp-hk"><small>Pendências</small><b>${P.length}</b><span>${P.length ? 'veja no Painel' : 'tudo em dia'}</span></div>
         </div></section>
-      <div class="rp-status"><span id="repBusy" class="rep-msg rep-tag rep-info" hidden></span><span id="repMsg" class="rep-msg" hidden></span></div>
+      <div class="rp-status">${REP.hidden.length || REP.showHidden ? `<span class="rep-tag ${REP.showHidden ? 'rep-warn' : 'rep-info'}" title="${h(REP.hidden.join(' · '))}">${REP.showHidden ? 'Mostrando também os clientes ocultos' : 'Ocultando ' + REP.hidden.length + ' cliente(s) (ex.: compras diretas da Rebanho). Os dados continuam salvos.'}</span><button class="rp-btn ghost mini" id="rpToggleHidden" data-keep="1">${REP.showHidden ? 'Ocultar de novo' : 'Mostrar ocultos'}</button>` : ''}<span id="repBusy" class="rep-msg rep-tag rep-info" hidden></span><span id="repMsg" class="rep-msg" hidden></span></div>
       <div class="rp-layout"><nav class="rp-nav">${SECTIONS.map(([g, items]) => `<h6>${g}</h6>` + items.map(([k, t]) => `<button data-sec="${k}" class="${REP.tab === k ? 'on' : ''}">${icon(ICONS[k])}<span>${t}</span>${badge[k] ? `<span class="rp-badge">${badge[k]}</span>` : ''}</button>`).join('')).join('')}
         <p class="rep-note" style="margin:10px">Dica: arraste XMLs ou a planilha da De Heus para qualquer lugar desta tela.</p></nav>
       <main class="rp-main" id="repBody"></main></div>${datalists()}</div>`;
     qsa('.rp-nav button').forEach(b => b.onclick = () => go(b.dataset.sec));
+    const th = qs('#rpToggleHidden'); if (th) th.onclick = () => { REP.showHidden = !REP.showHidden; applyHidden(); render(); };
     const ix = qs('#repXml'), ir = qs('#repRel');
     qs('#rpUpXml').onclick = () => { if (!REP.busy) ix.click(); }; qs('#rpUpRel').onclick = () => { if (!REP.busy) ir.click(); };
     ix.onchange = () => { if (ix.files.length) uploadXml(Array.from(ix.files)); ix.value = ''; };
@@ -7915,7 +7936,7 @@ async function openLogMontage(id) {
   function renderResumo(body) {
     const months = Array.from(new Set((REP.data.relatorios || []).map(r => r.pagamento_rca).filter(Boolean).concat((REP.data.outras || []).map(o => o.pagamento_rca)).concat([REP.month, addMonths(new Date(), 0), addMonths(new Date(), 1)]))).sort();
     const d = division(REP.month), reprs = d.reprs;
-    const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + num(r.total_comissao), 0);
+    const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + repTotal(r), 0);
     const rows = d.people.map(p => `<tr><td>${h(p.pessoa)}</td>${reprs.map(r => `<td class="n">${p.por[r] ? brl(p.por[r]) : '-'}</td>`).join('')}<td class="n"><b>${brl(p.total)}</b></td></tr>`);
     const outras = (REP.data.outras || []).filter(o => String(o.pagamento_rca) === REP.month);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Repasse aos RCAs e supervisores</h3><p class="rep-sub">Soma dos relatórios marcados para pagamento no mês + valores digitados das outras representadas.</p></div>
@@ -7995,7 +8016,7 @@ async function openLogMontage(id) {
     const end = cov.have.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : '';
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Relatórios de comissão da De Heus</h3><p class="rep-sub">Um relatório por mês. O mês de referência é o mês em que os clientes pagaram; o mês de repasse é quando os RCAs recebem.</p></div><button class="rp-btn gold" id="rpRelUp">${icon(ICONS.rel)} Enviar relatório</button></div>
       ${cov.have.length ? `<div class="rp-months" style="margin-bottom:14px">${monthsBetween(cov.have[0], end).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div>` : ''}
-      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(r.total_comissao)}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + num(r.total_comissao), 0))}</td><td colspan="2"></td>`)}</div>`;
+      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(repTotal(r))}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + repTotal(r), 0))}</td><td colspan="2"></td>`)}</div>`;
     qs('#rpRelUp').onclick = () => qs('#repRel').click();
     qsa('.rp-open', body).forEach(a => a.onclick = e => { e.preventDefault(); REP.ocp = a.dataset.o; go('conferencia'); });
     qsa('.rp-paymonth', body).forEach(s => s.onchange = async () => { setBusy(true, 'Salvando…'); try { await call('setReportMonth', { ocp: s.dataset.o, pagamento_rca: s.value }); await reload(); msg('Mês de repasse atualizado.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
@@ -8007,7 +8028,7 @@ async function openLogMontage(id) {
     const T = TABLES[kind], rows = (REP.data[kind] || []).slice().sort((a, b) => String(a[T.key]).localeCompare(String(b[T.key]), 'pt-BR'));
     const cell = (c, r) => {
       const v = r[c.f] == null ? '' : r[c.f];
-      if (c.type === 'check') return `<td style="text-align:center"><input type="checkbox" data-f="${c.f}" ${r[c.f] === undefined || isOn(v) ? 'checked' : ''}></td>`;
+      if (c.type === 'check') { const on = c.off ? (String(v).trim() === '' ? isHidden(r.nome) && !!r.nome : yes(v)) : (r[c.f] === undefined || isOn(v)); return `<td style="text-align:center"><input type="checkbox" data-f="${c.f}" ${on ? 'checked' : ''}></td>`; }
       if (c.type === 'select') return `<td><select data-f="${c.f}">${c.opts.map(o => `<option ${String(v) === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>`;
       if (c.type === 'num') return `<td><input class="rep-num" data-f="${c.f}" value="${v === '' ? '' : h(String(num(v)).replace('.', ','))}"></td>`;
       return `<td><input data-f="${c.f}" ${c.list ? `list="${c.list}"` : ''} value="${h(v)}" style="min-width:${c.w || 90}px"></td>`;
@@ -8030,9 +8051,9 @@ async function openLogMontage(id) {
       const add = r => { if (!r[T.key] || have.has(norm(r[T.key]))) return 0; have.add(norm(r[T.key])); tbody.insertAdjacentHTML('beforeend', line(r)); return 1; };
       let n = 0;
       if (kind === 'clientes') {
-        const docs = new Map((REP.data.notas || []).map(x => [norm(x.cliente), x.cliente_doc]));
-        const seen = new Map(); (REP.data.linhas || []).forEach(l => { if (!seen.has(l.cliente)) seen.set(l.cliente, l.conta); }); (REP.data.notas || []).forEach(x => { if (!seen.has(x.cliente)) seen.set(x.cliente, ''); });
-        seen.forEach((conta, nome) => { const rule = (REP.data.cadastro || []).find(x => norm(x.cliente) === norm(nome)) || {}; n += add({ conta, nome, documento: docs.get(norm(nome)) || '', rca: rule.rca || '', supervisor: rule.supervisor || '' }); });
+        const RAW = REP.raw || REP.data, docs = new Map((RAW.notas || []).map(x => [norm(x.cliente), x.cliente_doc]));
+        const seen = new Map(); (RAW.linhas || []).forEach(l => { if (!seen.has(l.cliente)) seen.set(l.cliente, l.conta); }); (RAW.notas || []).forEach(x => { if (!seen.has(x.cliente)) seen.set(x.cliente, ''); });
+        seen.forEach((conta, nome) => { const rule = (REP.data.cadastro || []).find(x => norm(x.cliente) === norm(nome)) || {}; n += add({ conta, nome, documento: docs.get(norm(nome)) || '', rca: rule.rca || '', supervisor: rule.supervisor || '', ocultar: isHidden(nome) ? 'sim' : '' }); });
       } else if (kind === 'pessoas') {
         (REP.data.rcas || []).filter(r => r.active !== false).forEach(r => { n += add({ nome: r.name, funcao: 'RCA', supervisor: r.supervisor || '', pct_padrao: 25 }); });
         Array.from(new Set((REP.data.rcas || []).map(r => r.supervisor).concat((REP.data.cadastro || []).map(r => r.supervisor)).filter(Boolean))).forEach(s => { n += add({ nome: s, funcao: 'Supervisor', pct_padrao: 5 }); });
