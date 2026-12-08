@@ -1436,6 +1436,7 @@ function renderProdutos(p){
   <section class="ov-card mp-groups"><div class="ov-head"><nav class="ct-tabs" aria-label="Agrupar por"><button type="button" data-mp-tab="departments" aria-pressed="${MP.tab==='departments'}">Departamentos</button><button type="button" data-mp-tab="suppliers" aria-pressed="${MP.tab==='suppliers'}">Fornecedores</button></nav><p class="ov-s">variação ${esc(cmp)} · desconto médio = desconto ÷ (faturamento + desconto)</p></div><div class="ov-table-wrap" id="mpGroups"></div></section>
   <section class="ov-card mp-rank"><div class="ov-head"><p class="ov-k">Ranking de produtos</p><input id="mpSearch" class="mp-search" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></div><div class="ov-table-wrap" id="mpRanking"></div><div id="mpRankMore"></div></section>
   <section class="mp-moves" id="mpMoves"></section>
+  ${canMargin?'<section class="ov-card mp-mdep" id="mpMarginDept"></section>':''}
   ${canMargin?'<section class="ov-card mp-matrix" id="mpMatrix"></section>':''}
   <section class="ov-card mp-rcas"><div class="ov-head"><p class="ov-k">Por RCA</p><p class="ov-s">sem Cecé e sem RCAs fora da equipe · penetração = % dos clientes ativos do RCA (comprou nos últimos 89 dias) que compraram o departamento no mês</p></div><div class="ov-table-wrap" id="mpRcas"></div></section>
   <section class="ov-card mp-cross" id="mpCross"></section>
@@ -1443,7 +1444,7 @@ function renderProdutos(p){
   bindTeamsSupervisors();mpBindDepartments();
   $$('[data-mp-tab]').forEach(b=>b.onclick=()=>{MP.tab=b.dataset.mpTab;$$('[data-mp-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));mpDrawGroups();});
   $('#mpSearch').value=MP.query;$('#mpSearch').oninput=e=>{MP.query=e.target.value;mpDrawRanking();};
-  mpDrawGroups();mpDrawRanking();mpDrawMoves();mpDrawMatrix();mpDrawRcas();mpDrawCross();
+  mpDrawGroups();mpDrawRanking();mpDrawMarginDept();mpDrawMoves();mpDrawMatrix();mpDrawRcas();mpDrawCross();
 }
 function mpBindDepartments(){
   const options=$$('[data-mp-department]');if(!options.length)return;
@@ -1475,6 +1476,27 @@ function mpDrawRanking(){
   $('#mpRankMore').innerHTML=rows.length>20?`<button type="button" class="pd-more" id="mpAll">${MP.all?'Mostrar só os 20 primeiros':'Ver todos os '+integer(rows.length)+' produtos'}</button>`:'';
   const all=$('#mpAll');if(all)all.onclick=()=>{MP.all=!MP.all;mpDrawRanking();};
   $$('[data-mp-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.mpSort;if(MP.sort===k)MP.dir*=-1;else{MP.sort=k;MP.dir=['name','department','supplier','abc'].includes(k)?1:-1;}mpDrawRanking();});
+}
+// Margem por departamento: em cada departamento, os produtos da maior para a menor margem (para posicionamento).
+function mpDrawMarginDept(){
+  const ex=MP.p?.extras,host=$('#mpMarginDept');if(!ex||!host||!ex.canMargin)return;
+  const minRev=Number(MP.mMin||0),pick=MP.mDep||'';
+  const all=(ex.ranking||[]).filter(r=>r.margin!=null&&isFinite(r.margin)&&r.revenue>=minRev);
+  const deps=new Map();all.forEach(r=>{const k=r.department||'Sem departamento';const o=deps.get(k)||{name:k,rows:[],rev:0,profit:0};o.rows.push(r);o.rev+=r.revenue||0;o.profit+=r.profit||0;deps.set(k,o);});
+  const list=[...deps.values()].map(d=>({...d,margin:d.rev>0?d.profit/d.rev*100:null,rows:d.rows.slice().sort((a,b)=>b.margin-a.margin||b.revenue-a.revenue)})).sort((a,b)=>b.rev-a.rev);
+  const shown=pick?list.filter(d=>d.name===pick):list,missing=(ex.ranking||[]).filter(r=>r.margin==null).length;
+  const block=(d,open)=>{const max=Math.max(1,...d.rows.map(r=>Math.abs(r.margin)));const n=d.rows.length;
+    return `<details ${open?'open':''}><summary><b>${esc(d.name)}</b><span>${integer(n)} produto(s)</span><span>margem do departamento ${mpPct(d.margin)}</span><span>maior ${mpPct(d.rows[0]?.margin)} · menor ${mpPct(d.rows[n-1]?.margin)}</span></summary>
+    <div class="ov-table-wrap"><table class="ov-table mp-table mp-mtable"><thead><tr><th class="num">#</th><th>Produto</th><th>Fornecedor</th><th>ABC</th><th class="num">Faturamento</th><th class="num">Lucro</th><th class="num">Margem</th><th class="num">Clientes</th></tr></thead><tbody>${d.rows.map((r,i)=>{const low=d.margin!=null&&r.margin<d.margin;return `<tr><td class="num ov-s">${i+1}</td><td><b>${esc(r.name)}</b><small class="ov-s ct-code">Cód. ${esc(r.code)}</small>${i<3&&n>5?' <span class="mp-mtag top">maior margem</span>':''}${i>=n-3&&n>5?' <span class="mp-mtag bot">menor margem</span>':''}</td><td>${esc(r.supplier||'')}</td><td><span class="ex-abc ${r.abc}">${r.abc}</span></td><td class="num">${money(r.revenue,true)}</td><td class="num">${r.profit==null?'—':money(r.profit,true)}</td><td class="num"><span class="mp-mbar"><i class="${low?'low':''}" style="width:${Math.round(Math.abs(r.margin)/max*70)}px"></i><b>${mpPct(r.margin)}</b></span></td><td class="num">${integer(r.clients)}</td></tr>`;}).join('')}</tbody></table></div></details>`;};
+  host.innerHTML=`<div class="ov-head"><p class="ov-k">Margem por departamento</p><p class="ov-s">em cada departamento, os produtos da maior para a menor margem (lucro ÷ faturamento) no período e filtros escolhidos · verde = acima da margem do departamento, vermelho = abaixo${missing?` · ${integer(missing)} produto(s) sem lucro informado ficaram de fora`:''}</p></div>
+  <div class="mp-mdep-tools"><select id="mpMDep" aria-label="Departamento"><option value="">Todos os departamentos (${integer(list.length)})</option>${list.map(d=>`<option value="${esc(d.name)}" ${d.name===pick?'selected':''}>${esc(d.name)}</option>`).join('')}</select>
+  <select id="mpMMin" aria-label="Venda mínima"><option value="0">Todos os produtos</option>${[1000,5000,10000,50000].map(v=>`<option value="${v}" ${v===minRev?'selected':''}>Só com venda a partir de ${money(v,true)}</option>`).join('')}</select>
+  <button type="button" class="btn ghost" id="mpMCopy">Copiar para o Excel</button><span class="ov-s" id="mpMMsg"></span></div>
+  ${shown.length?shown.map((d,i)=>block(d,!!pick||i===0)).join(''):'<p class="ov-s">Nenhum produto com margem no recorte.</p>'}`;
+  $('#mpMDep').onchange=e=>{MP.mDep=e.target.value;mpDrawMarginDept();};
+  $('#mpMMin').onchange=e=>{MP.mMin=Number(e.target.value)||0;mpDrawMarginDept();};
+  $('#mpMCopy').onclick=()=>{const f=v=>v==null?'':String(Math.round(v*100)/100).replace('.',',');const rows=[['Departamento','Posição','Código','Produto','Fornecedor','ABC','Faturamento','Lucro','Margem %','Margem do departamento %','Clientes']];shown.forEach(d=>d.rows.forEach((r,i)=>rows.push([d.name,i+1,r.code,r.name,r.supplier||'',r.abc,f(r.revenue),f(r.profit),f(r.margin),f(d.margin),r.clients])));
+    const t=rows.map(r=>r.join('\t')).join('\n'),m=$('#mpMMsg');(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{if(m)m.textContent='Copiado. É só colar no Excel.';},()=>{if(m)m.textContent='Não consegui copiar automaticamente.';});};
 }
 function mpMoveList(title,sub,items,row,empty){
   const shown=items.slice(0,8);
