@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/9c87c3a2e2527087a8fa1863db833c4755720f53/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/8bbf7442d2fc715d9761259af2991dae32aee331/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -497,6 +497,7 @@ function dashboardAction_(user, action, payload) {
     if(action==='ibgeRefresh')return ibgeRefresh_(user);
     if(action==='biLayout')return biLayoutApi_(user,payload);
     if(action==='biDiagnostics')return biDiagnostics_(user);
+    if(action==='syncUnlock')return syncUnlock_(user);
     if (action === 'history') return recoveredMacroHistory_(user);
     if (action === 'historyGeo') return recoveredGeoHistory_(user);
     if (action === 'historyMargin') return historyMargin_(user,payload);
@@ -1810,7 +1811,9 @@ function sincronizarVendasRbn_(){
   const started=Date.now();
   const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return {ok:true,pending:true};const p=PropertiesService.getScriptProperties();let st=null;
   try{
-    if(rbnLoadState_('RBN_CACHE_JOB')){rbnScheduleContinuation_();return {ok:true,pending:true};}
+    // Antes: esperava a atualização do painel terminar, e o painel esperava as vendas — as duas ficavam presas.
+    // Agora as vendas têm prioridade: a cópia do painel pela metade (aba alternativa) é descartada e refeita no fim.
+    if(rbnLoadState_('RBN_CACHE_JOB')){rbnClearState_('RBN_CACHE_JOB');p.setProperty('VENDAS_RBN_CACHE_PENDENTE','1');}
     const cfg=rbnConfig_();st=rbnLoadState_('RBN_SALES_JOB');
     if(!st){const jobs=(rbnApi_(cfg,'acao=jobs').jobs||[]).filter(j=>Number(j.tentativas||0)<3).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));if(!jobs.length)return {ok:true,pendentes:0};const job=jobs[0];rbnApi_(cfg,'',{acao:'iniciar',id:job.id});st={job:job,periods:rbnPeriods_(job.periodo_inicio,job.periodo_fim),done:0,results:[]};rbnSaveState_('RBN_SALES_JOB',st);}
     if(st.failed)throw new Error('Sincronização pausada para revisão: '+st.failed);
@@ -2073,9 +2076,30 @@ function biLayoutApi_(user,payload){
  }finally{lock.releaseLock();}
 }
 
+// Destravar a atualização: mantém o que já foi sincronizado, zera os erros da sincronização pendente,
+// descarta a cópia do painel pela metade (o painel atual continua valendo) e agenda a continuação na hora.
+// Não apaga nenhuma venda nem linha de planilha.
+function syncUnlock_(user){
+ if(user.perfil!=='ADMIN')throw new Error('Somente o administrador pode destravar a atualização.');
+ const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Uma atualização está rodando agora. Espere alguns minutos e consulte o diagnóstico.');
+ try{
+  const p=PropertiesService.getScriptProperties(),st=rbnLoadState_('RBN_SALES_JOB'),hadCache=!!rbnLoadState_('RBN_CACHE_JOB');
+  if(st){st.errors=0;delete st.failed;rbnSaveState_('RBN_SALES_JOB',st);}
+  if(hadCache){rbnClearState_('RBN_CACHE_JOB');p.setProperty('VENDAS_RBN_CACHE_PENDENTE','1');}
+  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='continuarAtualizacaoRbn').forEach(t=>ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('continuarAtualizacaoRbn').timeBased().after(1000).create();
+  rbnStatus_('Destravado pelo administrador; retomando a sincronização');
+  auditLog_(user.login,'Atualização destravada',(st?'vendas retomadas':'sem sincronização pendente')+(hadCache?' · cópia do painel refeita':''));
+  return {ok:true,message:'Atualização destravada. Em alguns minutos, consulte o diagnóstico de novo.',vendasPendentes:!!st,painelRefeito:hadCache};
+ }finally{lock.releaseLock();}
+}
+
 function biDiagnostics_(user){
  if(user.perfil!=='ADMIN')throw new Error('Diagnóstico disponível ao administrador.');
- const p=PropertiesService.getScriptProperties(),info=datasetInfo_();return {ok:true,dataset:info,sync:p.getProperty('VENDAS_RBN_ULTIMA_SYNC'),stage:p.getProperty('RBN_UPDATE_STAGE'),stageAt:p.getProperty('RBN_UPDATE_STAGE_AT'),error:p.getProperty('RBN_UPDATE_ERROR'),goalsAt:p.getProperty('RBN_GOALS_UPDATED_AT'),sources:{sales:CFG.salesSpreadsheetId,auxiliary:CFG.auxiliarySpreadsheetId,cache:CFG.cacheSpreadsheetId,coverage:CFG.coverageSpreadsheetId},triggers:ScriptApp.getProjectTriggers().filter(t=>['sincronizarVendasRbn','atualizarCacheVendasRbn','sincronizarMetasRbn'].indexOf(t.getHandlerFunction())>=0).map(t=>t.getHandlerFunction())};
+ const p=PropertiesService.getScriptProperties(),info=datasetInfo_();
+ const sales=rbnLoadState_('RBN_SALES_JOB'),cacheJob=rbnLoadState_('RBN_CACHE_JOB');
+ const pending={vendas:sales?{inicio:sales.job&&sales.job.periodo_inicio,fim:sales.job&&sales.job.periodo_fim,mesesFeitos:sales.done,meses:(sales.periods||[]).length,erros:Number(sales.errors||0),pausada:sales.failed||''}:null,painel:cacheJob?{inicio:cacheJob.startedAt||'',etapa:cacheJob.runsDone!=null?cacheJob.runsDone+' blocos':''}:null,painelPendente:p.getProperty('VENDAS_RBN_CACHE_PENDENTE')==='1',continuacaoAgendada:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='continuarAtualizacaoRbn')};
+ return {ok:true,pending,dataset:info,sync:p.getProperty('VENDAS_RBN_ULTIMA_SYNC'),stage:p.getProperty('RBN_UPDATE_STAGE'),stageAt:p.getProperty('RBN_UPDATE_STAGE_AT'),error:p.getProperty('RBN_UPDATE_ERROR'),goalsAt:p.getProperty('RBN_GOALS_UPDATED_AT'),sources:{sales:CFG.salesSpreadsheetId,auxiliary:CFG.auxiliarySpreadsheetId,cache:CFG.cacheSpreadsheetId,coverage:CFG.coverageSpreadsheetId},triggers:ScriptApp.getProjectTriggers().filter(t=>['sincronizarVendasRbn','atualizarCacheVendasRbn','sincronizarMetasRbn'].indexOf(t.getHandlerFunction())>=0).map(t=>t.getHandlerFunction())};
 }
 
 // ── 12. Fontes de Logística ──
