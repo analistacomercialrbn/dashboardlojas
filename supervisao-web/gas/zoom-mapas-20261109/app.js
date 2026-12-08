@@ -7602,52 +7602,92 @@ async function openLogMontage(id) {
   function parcelsOfLines(lines) {
     const m = new Map();
     lines.forEach(l => {
-      const k = l.fatura + '|' + l.vencimento + '|' + r2(num(l.valor_pago));
+      const k = l.fatura + '|' + l.vencimento + '|' + l.pagamento + '|' + r2(num(l.valor_pago));
       if (!m.has(k)) m.set(k, { fatura: String(l.fatura), cliente: l.cliente, emissao: l.emissao, vencimento: l.vencimento, pagamento: l.pagamento, valor_fatura: num(l.valor_fatura), valor_pago: num(l.valor_pago), comissao: 0, ocp: l.ocp });
       m.get(k).comissao += num(l.comissao);
     });
     return Array.from(m.values());
   }
+  // Liga cada pagamento dos relatórios a uma parcela do XML da mesma nota:
+  // 1º pela data (±5 dias) e valor; 2º só pelo valor (vencimento renegociado ou venda à vista);
+  // o que sobrar é pagamento parcial e abate as parcelas em aberto, da mais antiga para a mais nova.
+  const payKey = l => l.ocp + '|' + l.vencimento + '|' + l.pagamento + '|' + r2(num(l.valor_pago));
+  function noteMatches() {
+    if (REP._nm && REP._nm.d === REP.data) return REP._nm.m;
+    const pays = new Map();
+    (REP.data.linhas || []).forEach(l => {
+      const k = nfKey(l.fatura), v = num(l.valor_pago); if (!k || v <= 0) return;
+      const mp = pays.get(k) || new Map(), key = payKey(l);
+      if (!mp.has(key)) mp.set(key, { key, ocp: l.ocp, vencimento: l.vencimento, pagamento: l.pagamento, valor: v });
+      pays.set(k, mp);
+    });
+    const m = new Map(), close = (a, b) => Math.abs(a - b) <= Math.max(1, b * 0.002);
+    (REP.data.notas || []).forEach(n => {
+      const k = nfKey(n.numero), ps = (REP.data.parcelas || []).filter(p => String(p.chave) === String(n.chave)).sort((x, y) => String(x.vencimento).localeCompare(String(y.vencimento)));
+      const pp = Array.from((pays.get(k) || new Map()).values()), used = new Set(), par = new Map(), byPay = new Map();
+      const link = (p, x, how) => { used.add(x.key); par.set(p, { how, pago: x.valor }); byPay.set(x.key, { p, how, total: ps.length }); };
+      ps.forEach(p => { const x = pp.find(x => !used.has(x.key) && Math.abs(daysBetween(x.vencimento, p.vencimento)) <= 5 && close(x.valor, num(p.valor))); if (x) link(p, x, 'exato'); });
+      ps.forEach(p => { if (par.has(p)) return; const x = pp.find(x => !used.has(x.key) && close(x.valor, num(p.valor))); if (x) link(p, x, 'valor'); });
+      const rest = pp.filter(x => !used.has(x.key)), quitada = pp.reduce((s2, x) => s2 + x.valor, 0) >= num(n.valor) - 1;
+      let pool = rest.reduce((s2, x) => s2 + x.valor, 0);
+      ps.forEach(p => {
+        if (par.has(p)) return;
+        if (quitada) { par.set(p, { how: 'quitada', pago: num(p.valor) }); return; }
+        if (pool > 0.009) { const v = Math.min(pool, num(p.valor)); pool -= v; par.set(p, { how: 'parcial', pago: v }); }
+      });
+      rest.forEach(x => byPay.set(x.key, { p: null, how: quitada ? 'quitada' : 'parcial', total: ps.length }));
+      m.set(k, { note: n, ps, par, byPay });
+    });
+    REP._nm = { d: REP.data, m }; return m;
+  }
   function conciliation(ocp) {
-    const notes = new Map((REP.data.notas || []).map(n => [nfKey(n.numero), n]));
-    const parcels = REP.data.parcelas || [];
+    const nm = noteMatches();
     return parcelsOfLines(linesOf(ocp)).map(p => {
-      const note = notes.get(nfKey(p.fatura));
+      const mt = nm.get(nfKey(p.fatura)), note = mt && mt.note;
       let status = 'ok', msg = 'Confere';
       if (p.valor_pago < 0 || p.valor_fatura < 0) { status = 'info'; msg = 'Devolução / estorno'; }
-      else if (!note) { status = 'warn'; msg = 'NF ainda não enviada'; }
+      else if (!note) { status = 'nx'; msg = 'Pago · não precisa de XML'; }
+      else if (Math.abs(num(note.valor) - p.valor_fatura) > Math.max(1, p.valor_fatura * 0.01)) { status = 'bad'; msg = 'Valor da NF diferente (XML ' + brl(note.valor) + ')'; }
       else {
-        const ps = parcels.filter(x => nfKey(x.nf) === nfKey(p.fatura));
-        const byDate = ps.find(x => Math.abs(daysBetween(x.vencimento, p.vencimento)) <= 5);
-        const close = x => Math.abs(num(x.valor) - p.valor_pago) <= Math.max(1, num(x.valor) * 0.002);
-        if (Math.abs(num(note.valor) - p.valor_fatura) > Math.max(1, p.valor_fatura * 0.01)) { status = 'bad'; msg = 'Valor da NF diferente (XML ' + brl(note.valor) + ')'; }
-        else if (byDate && close(byDate)) { status = 'ok'; msg = 'Confere · parcela ' + byDate.parcela + ' de ' + ps.length; }
-        else if (byDate) { status = 'bad'; msg = 'Valor da parcela diferente (XML ' + brl(byDate.valor) + ')'; }
-        else if (ps.find(close)) { status = 'warn'; msg = 'Valor confere, vencimento diferente'; }
-        else { status = 'bad'; msg = 'Parcela não prevista no XML'; }
+        const bp = mt.byPay.get(payKey(p)), lab = x => 'parcela ' + x.p.parcela + ' de ' + x.total;
+        if (!bp) { status = 'warn'; msg = 'Pagamento sem valor para conferir'; }
+        else if (bp.how === 'exato') msg = 'Confere · ' + lab(bp);
+        else if (bp.how === 'valor') msg = 'Confere · ' + lab(bp) + ' (vencimento diferente no XML)';
+        else if (bp.how === 'quitada') msg = 'Confere · nota quitada (pagamentos somados)';
+        else { status = 'bad'; msg = 'Pagamento parcial · não bate com nenhuma parcela do XML (' + mt.ps.map(x => brl(x.valor)).filter((v, i, a) => a.indexOf(v) === i).join(' / ') + ')'; }
       }
       return Object.assign(p, { status, msg });
-    }).sort((a, b) => ({ bad: 0, warn: 1, info: 2, ok: 3 }[a.status] - { bad: 0, warn: 1, info: 2, ok: 3 }[b.status]) || a.fatura.localeCompare(b.fatura));
+    }).sort((a, b) => ({ bad: 0, warn: 1, info: 2, nx: 3, ok: 4 }[a.status] - { bad: 0, warn: 1, info: 2, nx: 3, ok: 4 }[b.status]) || a.fatura.localeCompare(b.fatura));
   }
   function paidMap() {
     const m = new Map();
     (REP.data.linhas || []).forEach(l => { const k = nfKey(l.fatura); const o = m.get(k) || { pago: 0, com: 0, venc: new Map() }; const key = l.vencimento + '|' + r2(num(l.valor_pago)); if (!o.venc.has(key)) { o.venc.set(key, { vencimento: l.vencimento, valor: num(l.valor_pago), ocp: l.ocp }); o.pago += num(l.valor_pago); } o.com += num(l.comissao); m.set(k, o); });
     return m;
   }
+  // Situação de uma parcela sem pagamento, conforme o período coberto pelos relatórios enviados.
+  function parcelSituation(venc, today, cov) {
+    const ini = cov.have.length ? cov.have[0] + '-01' : '', fimM = cov.have.length ? cov.have[cov.have.length - 1] : '';
+    if (venc >= today) return { situacao: 'A vencer', tag: 'info' };
+    if (ini && venc < ini) return { situacao: 'Anterior aos relatórios enviados', tag: 'nx' };
+    if (cov.missing.includes(venc.slice(0, 7))) return { situacao: 'Mês sem relatório da De Heus', tag: 'warn' };
+    if (fimM && venc.slice(0, 7) > fimM) return { situacao: 'Aguardando o próximo relatório', tag: 'warn' };
+    return { situacao: 'Vencida, sem pagamento nos relatórios', tag: 'bad', alerta: true };
+  }
   function openParcels() {
-    const paid = paidMap(), today = todayIso(), out = [];
+    const nm = noteMatches(), paid = paidMap(), today = todayIso(), cov = coverage(), out = [];
     const clientPct = new Map(); (REP.data.linhas || []).forEach(l => { const k = norm(l.cliente); const o = clientPct.get(k) || { c: 0, v: 0, seen: new Set() }; o.c += num(l.comissao); const key = l.fatura + '|' + l.vencimento + '|' + l.valor_pago; if (!o.seen.has(key)) { o.seen.add(key); o.v += num(l.valor_pago); } clientPct.set(k, o); });
-    (REP.data.notas || []).forEach(n => {
-      const ps = (REP.data.parcelas || []).filter(p => String(p.chave) === String(n.chave)), info = paid.get(nfKey(n.numero));
-      const rate = info && info.pago > 0 ? info.com / info.pago : (clientPct.get(norm(n.cliente)) && clientPct.get(norm(n.cliente)).v > 0 ? clientPct.get(norm(n.cliente)).c / clientPct.get(norm(n.cliente)).v : null);
-      ps.forEach(p => {
-        const hit = info && Array.from(info.venc.values()).find(v => Math.abs(daysBetween(v.vencimento, p.vencimento)) <= 5 && Math.abs(v.valor - num(p.valor)) <= Math.max(1, num(p.valor) * 0.002));
-        if (hit) return;
-        out.push({ nf: n.numero, cliente: n.cliente, emissao: n.emissao, parcela: p.parcela + '/' + ps.length, vencimento: p.vencimento, valor: num(p.valor), situacao: p.vencimento < today ? 'Vencida, sem pagamento nos relatórios' : 'A vencer', comissao: rate == null ? null : num(p.valor) * rate });
+    nm.forEach(mt => {
+      const n = mt.note, info = paid.get(nfKey(n.numero)), cp = clientPct.get(norm(n.cliente));
+      const rate = info && info.pago > 0 ? info.com / info.pago : (cp && cp.v > 0 ? cp.c / cp.v : null);
+      mt.ps.forEach(p => {
+        const r = mt.par.get(p); if (r && r.how !== 'parcial') return;
+        const valor = r2(num(p.valor) - (r ? r.pago : 0)); if (valor <= 0.009) return;
+        out.push(Object.assign({ nf: n.numero, cliente: n.cliente, emissao: n.emissao, parcela: p.parcela + '/' + mt.ps.length + (r ? ' (pago em parte: ' + brl(r.pago) + ')' : ''), vencimento: p.vencimento, valor, comissao: rate == null ? null : valor * rate }, parcelSituation(String(p.vencimento), today, cov)));
       });
     });
     return out.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   }
+
   function division(month) {
     const reps = (REP.data.relatorios || []).filter(r => String(r.pagamento_rca) === month);
     const people = new Map(), semRca = new Map(), reprs = new Set();
@@ -7721,12 +7761,12 @@ async function openLogMontage(id) {
     return Array.from(seen.entries()).filter(([k]) => { const [c, lin] = k.split('|'); return !cadastroFor(c, lin + '_').length; }).sort((a, b) => b[1] - a[1]);
   }
   function pendencias() {
-    const out = [], cov = coverage(), nox = openWithoutXml(), op = openParcels(), venc = op.filter(r => r.situacao !== 'A vencer'), miss = missingRules();
+    const out = [], cov = coverage(), nox = openWithoutXml(), op = openParcels(), venc = op.filter(r => r.alerta), miss = missingRules();
     let div = 0; (REP.data.relatorios || []).forEach(r => { div += conciliation(r.ocp).filter(x => x.status === 'bad').length; });
     if (cov.missing.length) out.push({ cor: '#fbbf24', n: cov.missing.length, t: cov.missing.length + (cov.missing.length > 1 ? ' meses' : ' mês') + ' sem relatório da De Heus', d: 'Faltam: ' + cov.missing.map(monthLabel).join(', ') + '. Parcelas pagas nesses meses aparecem como em aberto.', go: 'relatorios' });
     const noxF = nox.filter(r => r.situ !== 'conferir'); if (noxF.length) out.push({ cor: '#fb7185', n: noxF.length, t: noxF.length + ' nota(s) com saldo em aberto sem XML', d: 'Saldo de ' + brl(noxF.reduce((s, r) => s + r.saldo, 0)) + ' pelos relatórios. Suba o XML para acompanhar as parcelas.', go: 'receber', sub: 'semxml' });
     if (venc.length) out.push({ cor: '#fb7185', n: venc.length, t: venc.length + ' parcela(s) vencida(s) sem pagamento nos relatórios', d: brl(venc.reduce((s, r) => s + r.valor, 0)) + ' · confira com a De Heus.', go: 'receber', sub: 'xml' });
-    if (div) out.push({ cor: '#fb7185', n: div, t: div + ' divergência(s) entre relatório e XML', d: 'Valor da nota ou da parcela diferente do XML.', go: 'conferencia' });
+    if (div) out.push({ cor: '#fb7185', n: div, t: div + ' divergência(s) entre relatório e XML', d: 'Pagamento ou valor da nota diferente do XML (todos os relatórios).', go: 'conferencia', f: 'bad' });
     if (miss.length) out.push({ cor: '#22d3ee', n: miss.length, t: miss.length + ' cliente(s) dos relatórios sem regra de divisão', d: 'A comissão deles não entra no repasse aos RCAs.', go: 'regras' });
     return out;
   }
@@ -7850,6 +7890,8 @@ border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255
 .rep-warn{background:rgba(251,191,36,.12);color:#fcd34d;border-color:rgba(251,191,36,.3)}
 .rep-bad{background:rgba(251,113,133,.12);color:#fda4af;border-color:rgba(251,113,133,.3)}
 .rep-info{background:rgba(34,211,238,.10);color:#67e8f9;border-color:rgba(34,211,238,.28)}
+.rep-nx{background:rgba(148,163,184,.10);color:#cbd5e1;border-color:rgba(148,163,184,.28)}
+.rep-table .rep-tag{white-space:normal;line-height:1.3}
 #repBusy:not([hidden]):before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid rgba(103,232,249,.3);border-top-color:#67e8f9;animation:rpSpin .8s linear infinite}
 @keyframes rpSpin{to{transform:rotate(360deg)}}
 .rep-msg{font-size:13px}.rep-note{font-size:12px;color:var(--mut);margin-top:6px}
@@ -8072,7 +8114,7 @@ border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255
         <div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Pelos XMLs enviados, por mês de vencimento.</p><div class="rp-chart"><canvas id="rpChRec"></canvas></div></div>
         <div class="rep-card"><h3>Repasse de ${h(monthLabel(REP.month))}</h3><p class="rep-sub">Quanto cada pessoa recebe no mês.</p><div class="rp-chart"><canvas id="rpChRep"></canvas></div></div>
       </div>`;
-    qsa('.rp-alert', body).forEach(b => b.onclick = () => { const p = P[+b.dataset.i]; go(p.go, p.sub); });
+    qsa('.rp-alert', body).forEach(b => b.onclick = () => { const p = P[+b.dataset.i]; if (p.f) REP.concFilter = p.f; go(p.go, p.sub); });
     chart('rpChMes', 'bar', months.map(monthLabel), [{ label: 'Comissão', data: months.map(m => r2(byMonth.get(m))) }]);
     chart('rpChLinha', 'doughnut', lines.map(x => LN[x[0]] || x[0]), [{ data: lines.map(x => r2(x[1])) }]);
     chart('rpChCli', 'bar', top.map(x => cut(x[0], 26)), [{ label: 'Comissão', data: top.map(x => r2(x[1])), backgroundColor: '#22d3ee' }], { horizontal: true });
@@ -8115,28 +8157,30 @@ border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255
   function renderConc(body) {
     if (!REP.ocp) { body.innerHTML = '<div class="rep-card rp-empty">Nenhum relatório enviado ainda. Use o botão "Enviar relatório De Heus" no topo.</div>'; return; }
     const rep = (REP.data.relatorios || []).find(r => r.ocp === REP.ocp) || {}, all = conciliation(REP.ocp);
-    const f = REP.concFilter || 'todos', rows = f === 'todos' ? all : all.filter(r => r.status === f);
+    const allBad = []; (REP.data.relatorios || []).forEach(r => conciliation(r.ocp).filter(x => x.status === 'bad').forEach(x => allBad.push(x)));
+    const f = REP.concFilter || 'todos', rows = f === 'todos' ? all : f === 'bad' ? allBad : all.filter(r => r.status === f), wide = f === 'bad';
     const cnt = k => all.filter(r => r.status === k).length, total = all.reduce((s, r) => s + r.comissao, 0);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Conferência do relatório</h3><p class="rep-sub">Cada parcela paga no relatório da De Heus comparada com o XML da nota.</p></div><div class="rep-row">${reportSelect('repOcp')}</div></div>
-      <div class="rep-kpis"><div class="rep-kpi"><small>Comissão do relatório</small><b>${brl(total)}</b><div class="rep-note">${h(rep.periodo || '')} · ${num(rep.linhas)} linhas</div></div><div class="rep-kpi"><small>Conferem</small><b style="color:#6ee7b7">${cnt('ok')}</b></div><div class="rep-kpi"><small>NF não enviada / a revisar</small><b style="color:#fcd34d">${cnt('warn')}</b></div><div class="rep-kpi"><small>Divergências</small><b style="color:#fda4af">${cnt('bad')}</b></div></div>
-      <div class="rep-tabs" style="margin:14px 0 10px">${[['todos', 'Todas'], ['bad', 'Divergências'], ['warn', 'A revisar'], ['ok', 'Conferem'], ['info', 'Devoluções']].map(([k, t]) => `<button data-f="${k}" class="${f === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-      ${table(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, 'Vencimento', 'Pagamento', { t: 'Valor pago', n: 1 }, { t: 'Comissão', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.fatura)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor_fatura)}</td><td>${dbr(r.vencimento)}</td><td>${dbr(r.pagamento)}</td><td class="n">${brl(r.valor_pago)}</td><td class="n">${brl(r.comissao)}</td><td><span class="rep-tag rep-${r.status}">${h(r.msg)}</span></td></tr>`), `<td colspan="7">Total</td><td class="n">${brl(rows.reduce((s, r) => s + r.comissao, 0))}</td><td></td>`)}
+      <div class="rep-kpis"><div class="rep-kpi"><small>Comissão do relatório</small><b>${brl(total)}</b><div class="rep-note">${h(rep.periodo || '')} · ${num(rep.linhas)} linhas</div></div><div class="rep-kpi"><small>Conferem</small><b style="color:#6ee7b7">${cnt('ok')}</b></div><div class="rep-kpi"><small>Pagas sem XML (não precisa)</small><b>${cnt('nx')}</b></div><div class="rep-kpi"><small>Divergências</small><b style="color:#fda4af">${cnt('bad')}</b><div class="rep-note">${allBad.length} em todos os relatórios</div></div></div>
+      <div class="rep-tabs" style="margin:14px 0 10px">${[['todos', 'Todas'], ['bad', 'Divergências (' + allBad.length + ')'], ['warn', 'A revisar'], ['ok', 'Conferem'], ['nx', 'Pagas sem XML'], ['info', 'Devoluções']].filter(([k]) => k !== 'warn' || cnt('warn')).map(([k, t]) => `<button data-f="${k}" class="${f === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${wide ? '<p class="rep-note" style="margin:0 0 10px">Mostrando as divergências de <b>todos os relatórios</b>, sem filtro.</p>' : ''}
+      ${table((wide ? ['Relatório'] : []).concat(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, 'Vencimento', 'Pagamento', { t: 'Valor pago', n: 1 }, { t: 'Comissão', n: 1 }, 'Situação']), rows.map(r => `<tr>${wide ? `<td>${h(r.ocp)}</td>` : ''}<td>${h(r.fatura)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor_fatura)}</td><td>${dbr(r.vencimento)}</td><td>${dbr(r.pagamento)}</td><td class="n">${brl(r.valor_pago)}</td><td class="n">${brl(r.comissao)}</td><td><span class="rep-tag rep-${r.status}">${h(r.msg)}</span></td></tr>`), `<td colspan="${wide ? 8 : 7}">Total</td><td class="n">${brl(rows.reduce((s, r) => s + r.comissao, 0))}</td><td></td>`)}
       <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyConc">Copiar para o Excel</button></div></div>`;
     qs('#repOcp').onchange = e => { REP.ocp = e.target.value; render(); };
     qsa('.rep-tabs button', body).forEach(b => b.onclick = () => { REP.concFilter = b.dataset.f; render(); });
-    qs('#repCopyConc').onclick = () => copyTsv([['NF', 'Cliente', 'Emissão', 'Valor NF', 'Vencimento', 'Pagamento', 'Valor pago', 'Comissão', 'Situação']].concat(rows.map(r => [r.fatura, r.cliente, dbr(r.emissao), r.valor_fatura, dbr(r.vencimento), dbr(r.pagamento), r.valor_pago, r.comissao, r.msg])));
+    qs('#repCopyConc').onclick = () => copyTsv([['Relatório', 'NF', 'Cliente', 'Emissão', 'Valor NF', 'Vencimento', 'Pagamento', 'Valor pago', 'Comissão', 'Situação']].concat(rows.map(r => [r.ocp, r.fatura, r.cliente, dbr(r.emissao), r.valor_fatura, dbr(r.vencimento), dbr(r.pagamento), r.valor_pago, r.comissao, r.msg])));
   }
   function renderReceber(body) {
     const sub = REP.sub === 'semxml' ? 'semxml' : 'xml', sum = (a, k) => a.reduce((s, r) => s + (num(r[k]) || 0), 0);
     const tabs = `<div class="rep-tabs" style="margin-bottom:4px"><button data-s="xml" class="${sub === 'xml' ? 'on' : ''}">Parcelas dos XMLs</button><button data-s="semxml" class="${sub === 'semxml' ? 'on' : ''}">Notas com saldo sem XML</button></div>`;
     if (sub === 'xml') {
-      const rows = openParcels(), venc = rows.filter(r => r.situacao !== 'A vencer'), fut = rows.filter(r => r.situacao === 'A vencer');
+      const rows = openParcels(), venc = rows.filter(r => r.alerta), fut = rows.filter(r => r.situacao === 'A vencer'), outras = rows.filter(r => !r.alerta && r.situacao !== 'A vencer');
       const byMonth = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = byMonth.get(m) || { v: 0, c: 0, n: 0 }; o.v += r.valor; o.c += r.comissao || 0; o.n++; byMonth.set(m, o); });
       const ms = Array.from(byMonth.keys()).sort();
-      body.innerHTML = `${tabs}<div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Parcelas dos XMLs que ainda não apareceram pagas em nenhum relatório. A comissão é estimada com o percentual que a nota (ou o cliente) já teve.</p>
-        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#fda4af">${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div></div>
+      body.innerHTML = `${tabs}<div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Parcelas dos XMLs que ainda não apareceram pagas em nenhum relatório. O sistema liga os pagamentos às parcelas pela data e valor, pelo valor (vencimento renegociado) e soma pagamentos parciais. A comissão é estimada com o percentual que a nota (ou o cliente) já teve.</p>
+        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#fda4af">${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div><div class="rep-kpi"><small>Sem como conferir ainda</small><b>${brl(sum(outras, 'valor'))}</b><div class="rep-note">${outras.length} parcelas · anteriores aos relatórios ou aguardando o próximo</div></div></div>
         <div class="rp-chart" style="margin-top:14px;height:230px"><canvas id="rpChRec2"></canvas></div>
-        <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.situacao === 'A vencer' ? 'info' : 'warn'}">${h(r.situacao)}</span></td></tr>`))}</div>
+        <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.tag || 'info'}">${h(r.situacao)}</span></td></tr>`))}</div>
         <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyParc">Copiar para o Excel</button></div></div>`;
       chart('rpChRec2', 'bar', ms.map(monthLabel), [{ label: 'Valor das parcelas', data: ms.map(m => r2(byMonth.get(m).v)), backgroundColor: '#6366f1' }, { label: 'Comissão estimada', data: ms.map(m => r2(byMonth.get(m).c)), backgroundColor: '#22d3ee' }]);
       qs('#repCopyParc').onclick = () => copyTsv([['NF', 'Cliente', 'Parcela', 'Vencimento', 'Valor', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, r.parcela, dbr(r.vencimento), r.valor, r.comissao == null ? '' : r.comissao, r.situacao])));
