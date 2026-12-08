@@ -7423,7 +7423,7 @@ async function openLogMontage(id) {
   'use strict';
   if (typeof openModule !== 'function' || typeof showModules !== 'function') return;
 
-  const REP = { data: null, tab: 'resumo', ocp: '', month: '', busy: false };
+  const REP = { data: null, tab: 'painel', sub: 'xml', ocp: '', month: '', busy: false, charts: [], q: '' };
   const qs = (s, el) => (el || document).querySelector(s);
   const qsa = (s, el) => Array.from((el || document).querySelectorAll(s));
   const h = v => String(v == null ? '' : v).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -7612,25 +7612,186 @@ async function openLogMontage(id) {
     return { reps, people: Array.from(people.values()).sort((a, b) => b.total - a.total), semRca: Array.from(semRca.entries()).sort((a, b) => b[1] - a[1]), reprs: Array.from(reprs) };
   }
 
+  /* ───────── análises da tela nova ───────── */
+  const monthsBetween = (a, b) => { const out = []; let [y, m] = a.split('-').map(Number); const [yb, mb] = b.split('-').map(Number); while (y < yb || (y === yb && m <= mb)) { out.push(y + '-' + String(m).padStart(2, '0')); m++; if (m > 12) { m = 1; y++; } } return out; };
+  function reportMonth(ocp) {
+    const c = new Map(); linesOf(ocp).forEach(l => { const m = String(l.pagamento || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) c.set(m, (c.get(m) || 0) + 1); });
+    let best = '', n = -1; c.forEach((v, k) => { if (v > n) { n = v; best = k; } }); return best;
+  }
+  // Meses (pela data de pagamento) que têm relatório e os que faltam entre o primeiro e o mês passado.
+  function coverage() {
+    const map = new Map(); (REP.data.relatorios || []).forEach(r => { const m = reportMonth(r.ocp); if (m) map.set(m, r.ocp); });
+    const have = Array.from(map.keys()).sort(); if (!have.length) return { map, have, missing: [] };
+    const prev = addMonths(new Date(), -1), last = have[have.length - 1] > prev ? have[have.length - 1] : prev;
+    return { map, have, missing: monthsBetween(have[0], last).filter(m => !map.has(m)) };
+  }
+  // Notas que aparecem nos relatórios com saldo a pagar, mas cujo XML ainda não foi enviado.
+  function openWithoutXml() {
+    const notes = new Set((REP.data.notas || []).map(n => nfKey(n.numero))), by = new Map(), cov = coverage();
+    (REP.data.linhas || []).forEach(l => {
+      const k = nfKey(l.fatura); if (!k) return;
+      const o = by.get(k) || { nf: k, cliente: l.cliente, emissao: l.emissao, valor: num(l.valor_fatura), parc: new Map(), com: 0 };
+      const key = l.vencimento + '|' + r2(num(l.valor_pago));
+      if (!o.parc.has(key)) o.parc.set(key, { venc: l.vencimento, pag: l.pagamento, valor: num(l.valor_pago) });
+      o.com += num(l.comissao); by.set(k, o);
+    });
+    const out = [];
+    by.forEach(o => {
+      if (notes.has(o.nf) || o.valor <= 0) return;
+      const ps = Array.from(o.parc.values()).filter(p => p.valor > 0), pago = ps.reduce((s, p) => s + p.valor, 0), saldo = r2(o.valor - pago);
+      if (saldo <= 1 || !ps.length) return;
+      const min = Math.min.apply(null, ps.map(p => p.valor)), raw = min > 0 ? Math.round(o.valor / min) : ps.length, est = raw > 12 ? null : Math.max(ps.length, raw);
+      const ultimo = ps.map(p => p.pag || p.venc).filter(Boolean).sort().pop() || '';
+      // Estima quando vencem as parcelas que faltam (mesmo intervalo das parcelas vistas) para separar
+      // "a vencer", "pode ter sido paga em mês sem relatório" e "vencida sem pagamento".
+      const vs = Array.from(new Set(ps.map(p => p.venc).filter(Boolean))).sort(), gaps = vs.slice(1).map((v, i) => daysBetween(v, vs[i])).filter(d => d > 0);
+      const first = vs.length ? daysBetween(vs[0], o.emissao) : 30, step = gaps.length ? Math.min.apply(null, gaps) : (first >= 5 && first <= 35 ? first : 30);
+      const faltam = Math.max(1, Math.min(12, est == null ? 1 : est - ps.length)), lastCov = cov.have[cov.have.length - 1] || '';
+      const proximas = []; for (let k = 1; k <= faltam; k++) { const d = new Date(Date.parse((vs[vs.length - 1] || o.emissao) + 'T12:00:00') + step * k * 86400000); proximas.push(d.toISOString().slice(0, 7)); }
+      const futuro = proximas.some(m => m > lastCov), gap = Array.from(new Set(proximas.filter(m => cov.missing.includes(m))));
+      const situ = futuro ? 'aberto' : gap.length ? 'conferir' : 'vencida';
+      out.push({ nf: o.nf, cliente: o.cliente, emissao: o.emissao, valor: o.valor, pago: r2(pago), saldo, vistas: ps.length, estimadas: est, ultimo, comissao: pago > 0 ? saldo * o.com / pago : null, situ, conferir: situ === 'conferir' ? gap : [] });
+    });
+    const ord = { vencida: 0, aberto: 1, conferir: 2 }; return out.sort((a, b) => ord[a.situ] - ord[b.situ] || b.saldo - a.saldo);
+  }
+  function missingRules() {
+    const seen = new Map(); (REP.data.linhas || []).forEach(l => { const k = l.cliente + '|' + linhaOf(l.categoria); seen.set(k, (seen.get(k) || 0) + num(l.comissao)); });
+    return Array.from(seen.entries()).filter(([k]) => { const [c, lin] = k.split('|'); return !cadastroFor(c, lin + '_').length; }).sort((a, b) => b[1] - a[1]);
+  }
+  function pendencias() {
+    const out = [], cov = coverage(), nox = openWithoutXml(), op = openParcels(), venc = op.filter(r => r.situacao !== 'A vencer'), miss = missingRules();
+    let div = 0; (REP.data.relatorios || []).forEach(r => { div += conciliation(r.ocp).filter(x => x.status === 'bad').length; });
+    if (cov.missing.length) out.push({ cor: '#D99A2B', n: cov.missing.length, t: cov.missing.length + (cov.missing.length > 1 ? ' meses' : ' mês') + ' sem relatório da De Heus', d: 'Faltam: ' + cov.missing.map(monthLabel).join(', ') + '. Parcelas pagas nesses meses aparecem como em aberto.', go: 'relatorios' });
+    const noxF = nox.filter(r => r.situ !== 'conferir'); if (noxF.length) out.push({ cor: '#c0504d', n: noxF.length, t: noxF.length + ' nota(s) com saldo em aberto sem XML', d: 'Saldo de ' + brl(noxF.reduce((s, r) => s + r.saldo, 0)) + ' pelos relatórios. Suba o XML para acompanhar as parcelas.', go: 'receber', sub: 'semxml' });
+    if (venc.length) out.push({ cor: '#c0504d', n: venc.length, t: venc.length + ' parcela(s) vencida(s) sem pagamento nos relatórios', d: brl(venc.reduce((s, r) => s + r.valor, 0)) + ' · confira com a De Heus.', go: 'receber', sub: 'xml' });
+    if (div) out.push({ cor: '#c0504d', n: div, t: div + ' divergência(s) entre relatório e XML', d: 'Valor da nota ou da parcela diferente do XML.', go: 'conferencia' });
+    if (miss.length) out.push({ cor: '#3E69B4', n: miss.length, t: miss.length + ' cliente(s) dos relatórios sem regra de divisão', d: 'A comissão deles não entra no repasse aos RCAs.', go: 'regras' });
+    return out;
+  }
+
+  /* ───────── cadastros (pré-cadastro) ───────── */
+  const TABLES = {
+    clientes: { title: 'Clientes', sub: 'Pré-cadastro dos clientes da representação. O nome deve ficar igual ao que vem no relatório da De Heus.', key: 'nome',
+      cols: [{ f: 'conta', t: 'Código De Heus', w: 110 }, { f: 'nome', t: 'Nome (como vem no relatório)', w: 240 }, { f: 'documento', t: 'CNPJ / CPF', w: 140 }, { f: 'cidade', t: 'Cidade', w: 130 }, { f: 'uf', t: 'UF', w: 50 }, { f: 'rca', t: 'RCA', list: 'rpPessoas', w: 130 }, { f: 'supervisor', t: 'Supervisor', list: 'rpSup', w: 130 }, { f: 'observacao', t: 'Observação', w: 160 }, { f: 'ativo', t: 'Ativo', type: 'check' }] },
+    pessoas: { title: 'RCAs e supervisores', sub: 'Quem recebe parte da comissão. O % padrão já vem preenchido quando você cria uma regra de divisão.', key: 'nome',
+      cols: [{ f: 'nome', t: 'Nome', w: 180 }, { f: 'funcao', t: 'Função', type: 'select', opts: ['RCA', 'Supervisor', 'Outro'] }, { f: 'supervisor', t: 'Supervisor (do RCA)', list: 'rpSup', w: 150 }, { f: 'pct_padrao', t: '% padrão', type: 'num' }, { f: 'observacao', t: 'Observação', w: 200 }, { f: 'ativo', t: 'Ativo', type: 'check' }] },
+    representadas: { title: 'Representadas', sub: 'Empresas que a Rebanho representa. Aparecem na lista de valores do repasse.', key: 'nome',
+      cols: [{ f: 'nome', t: 'Nome', w: 180 }, { f: 'cnpj', t: 'CNPJ', w: 150 }, { f: 'pct_padrao', t: '% comissão típica', type: 'num' }, { f: 'observacao', t: 'Observação', w: 240 }, { f: 'ativo', t: 'Ativo', type: 'check' }] }
+  };
+  const isOn = v => !/^(nao|não|n|0|false|inativo)$/i.test(String(v == null ? '' : v).trim());
+  const pessoasAll = () => REP.data.pessoas || [];
+  function names() {
+    const p = pessoasAll().filter(x => isOn(x.ativo)), rc = REP.data.rcas || [], cad = REP.data.cadastro || [];
+    const all = Array.from(new Set(p.map(x => x.nome).concat(rc.map(r => r.name), rc.map(r => r.supervisor), cad.map(r => r.rca), cad.map(r => r.supervisor)).filter(Boolean))).sort();
+    const sup = Array.from(new Set(p.filter(x => x.funcao === 'Supervisor').map(x => x.nome).concat(rc.map(r => r.supervisor), cad.map(r => r.supervisor)).filter(Boolean))).sort();
+    const cli = Array.from(new Set((REP.data.clientes || []).map(c => c.nome).concat((REP.data.linhas || []).map(l => l.cliente), (REP.data.notas || []).map(n => n.cliente)).filter(Boolean))).sort();
+    const repr = Array.from(new Set((REP.data.representadas || []).filter(x => isOn(x.ativo)).map(x => x.nome).concat(['De Heus', 'Vetanco', 'DeLaval', 'Farenzena', 'Danbred']))).sort();
+    return { all, sup, cli, repr };
+  }
+  function datalists() {
+    const n = names(), dl = (id, arr) => `<datalist id="${id}">${arr.map(x => `<option value="${h(x)}">`).join('')}</datalist>`;
+    return dl('rpPessoas', n.all) + dl('rpSup', n.sup) + dl('rpCli', n.cli) + dl('rpRepr', n.repr);
+  }
+  function pctPadrao(nome, fallback) { const p = pessoasAll().find(x => norm(x.nome) === norm(nome)); return p && String(p.pct_padrao) !== '' ? num(p.pct_padrao) : fallback; }
+  function clienteInfo(nome) { const c = norm(nome); return (REP.data.clientes || []).find(x => { const k = norm(x.nome); return k && (k === c || c.startsWith(k) || k.startsWith(c)); }); }
+
   /* ───────── tela ───────── */
+  const ICONS = {
+    painel: 'M4 13h6V4H4zM14 20h6v-9h-6zM14 4v4h6V4zM4 20h6v-4H4z', conferencia: 'M9 11l3 3 8-8M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h11',
+    receber: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', repasse: 'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 20v-2a4 4 0 0 0-3-3.9M16 2.1a4 4 0 0 1 0 7.8',
+    notas: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6', relatorios: 'M3 3v18h18M7 15l4-4 3 3 5-6',
+    clientes: 'M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6', pessoas: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21a8 8 0 0 1 16 0',
+    representadas: 'M4 7h16v12H4zM8 7V4h8v3M4 12h16', regras: 'M4 6h16M4 12h10M4 18h6M17 13l3 3-4 4h-3v-3z',
+    xml: 'M12 3v12M7 8l5-5 5 5M4 17v3h16v-3', rel: 'M12 3v12M7 8l5-5 5 5M4 17v3h16v-3'
+  };
+  const icon = p => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
+  const SECTIONS = [
+    ['Acompanhamento', [['painel', 'Painel'], ['conferencia', 'Conferência'], ['receber', 'A receber'], ['repasse', 'Repasse aos RCAs']]],
+    ['Arquivos', [['notas', 'Notas fiscais (XML)'], ['relatorios', 'Relatórios De Heus']]],
+    ['Cadastros', [['clientes', 'Clientes'], ['pessoas', 'RCAs e supervisores'], ['representadas', 'Representadas'], ['regras', 'Regras de divisão']]]
+  ];
+  const PAL = ['#14275c', '#3E69B4', '#5fa8d3', '#25836D', '#D99A2B', '#c0504d', '#8e7cc3', '#7a8294', '#9cb6dc', '#f0b43c'];
+  const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+  const shortMoney = v => { v = num(v); const a = Math.abs(v); return 'R$ ' + (a >= 1e6 ? (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi' : a >= 1e3 ? (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : v.toLocaleString('pt-BR', { maximumFractionDigits: 0 })); };
+  function killCharts() { (REP.charts || []).forEach(c => { try { c.destroy(); } catch (e) { } }); REP.charts = []; }
+  function chart(id, type, labels, datasets, opts) {
+    opts = opts || {};
+    const el = qs('#' + id); if (!el) return;
+    const box = el.closest('.rp-chart');
+    if (!labels.length) { box.innerHTML = '<div class="rp-empty">Sem dados ainda.</div>'; return; }
+    if (typeof Chart !== 'function') { box.innerHTML = '<div class="rp-empty">Gráfico indisponível neste navegador.</div>'; return; }
+    const round = type === 'doughnut', horiz = !!opts.horizontal, multi = datasets.length > 1;
+    const axis = money => ({ grid: { display: money, color: '#EEF0F5' }, border: { display: false }, stacked: !!opts.stacked, ticks: { color: '#7A8294', font: { size: 10 }, ...(money ? { callback: shortMoney } : {}) } });
+    const c = new Chart(el, {
+      type: round ? 'doughnut' : 'bar',
+      data: { labels, datasets: datasets.map((d, i) => Object.assign({ backgroundColor: round ? labels.map((_, k) => PAL[k % PAL.length]) : PAL[i % PAL.length], borderColor: '#fff', borderWidth: round ? 2 : 0, borderRadius: round ? 0 : 6, maxBarThickness: 40 }, d)) },
+      options: { responsive: true, maintainAspectRatio: false, indexAxis: horiz ? 'y' : 'x',
+        plugins: { legend: { display: round || multi, position: round ? 'right' : 'bottom', labels: { boxWidth: 10, usePointStyle: true, font: { size: 11 } } },
+          tooltip: { backgroundColor: '#fff', titleColor: '#1E285F', bodyColor: '#4D556B', borderColor: '#D9DDEA', borderWidth: 1, padding: 10, callbacks: { label: ctx => (multi ? ctx.dataset.label + ': ' : (round ? ctx.label + ': ' : '')) + brl(ctx.raw) } } },
+        ...(round ? { cutout: '62%' } : { scales: { x: axis(horiz), y: axis(!horiz) } }) }
+    });
+    REP.charts.push(c);
+  }
+
   function css() {
-    if (qs('#repStyle')) return;
-    const s = document.createElement('style'); s.id = 'repStyle';
-    s.textContent = `.rep-wrap{display:grid;gap:16px}.rep-tabs{display:flex;gap:6px;flex-wrap:wrap}.rep-tabs button{border:1px solid #d5deea;background:#fff;border-radius:999px;padding:7px 14px;font:600 13px inherit;cursor:pointer;color:#26405f}.rep-tabs button.on{background:#14325c;color:#fff;border-color:#14325c}
-.rep-card{background:#fff;border:1px solid #dfe6f0;border-radius:14px;padding:18px}.rep-card h3{margin:0 0 4px;font-size:16px;color:#14325c}.rep-card p.rep-sub{margin:0 0 12px;color:#6d7e95;font-size:13px}
-.rep-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.rep-kpi{border:1px solid #e3e9f2;border-radius:12px;padding:12px 14px}.rep-kpi small{display:block;color:#6d7e95;font-size:11px;text-transform:uppercase;letter-spacing:.03em}.rep-kpi b{font-size:20px;color:#14325c}
-.rep-table{width:100%;border-collapse:collapse;font-size:13px}.rep-table th{position:sticky;top:0;background:#f3f6fa;text-align:left;padding:8px;border-bottom:1px solid #dfe6f0;color:#40536d;white-space:nowrap}.rep-table td{padding:7px 8px;border-bottom:1px solid #eef2f7;vertical-align:top}.rep-table td.n,.rep-table th.n{text-align:right;white-space:nowrap}.rep-table tfoot td{font-weight:700;background:#f8fafc}
-.rep-scroll{max-height:560px;overflow:auto;border:1px solid #eef2f7;border-radius:10px}.rep-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}.rep-ok{background:#e3f4e8;color:#1d6b38}.rep-warn{background:#fff3d6;color:#7a5600}.rep-bad{background:#fde4e1;color:#9a2318}.rep-info{background:#e8eef8;color:#2c4a77}
-.rep-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.rep-row label{font-size:13px;color:#40536d;display:flex;gap:6px;align-items:center}.rep-row select,.rep-row input,.rep-table input,.rep-table select{border:1px solid #cfd9e6;border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;background:#fff}.rep-table input{width:100%;box-sizing:border-box}.rep-table input.rep-num{max-width:80px;text-align:right}
-.rep-drop{border:2px dashed #b9c8dc;border-radius:14px;padding:18px;text-align:center;color:#40536d;cursor:pointer;background:#f8fafd}.rep-drop.over{background:#eaf1fb;border-color:#14325c}.rep-drop b{color:#14325c}.rep-msg{font-size:13px;margin-top:8px}.rep-note{font-size:12px;color:#6d7e95;margin-top:8px}`;
+    if (qs('#repStyle2')) return;
+    const s = document.createElement('style'); s.id = 'repStyle2';
+    s.textContent = `.rep-wrap{display:grid;gap:16px}.rep-tabs{display:flex;gap:6px;flex-wrap:wrap}.rep-tabs button{border:1px solid #d5deea;background:#fff;border-radius:999px;padding:7px 14px;font:600 13px inherit;cursor:pointer;color:#26405f}.rep-tabs button.on{background:#14275c;color:#fff;border-color:#14275c}
+.rep-card{background:#fff;border:1px solid #dfe6f0;border-radius:16px;padding:18px;box-shadow:0 1px 2px rgba(20,39,92,.04)}.rep-card h3{margin:0 0 4px;font-size:16px;color:#14275c}.rep-card p.rep-sub{margin:0 0 12px;color:#6d7e95;font-size:13px}
+.rep-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.rep-kpi{border:1px solid #e3e9f2;border-radius:12px;padding:12px 14px;background:#fbfcfe}.rep-kpi small{display:block;color:#6d7e95;font-size:11px;text-transform:uppercase;letter-spacing:.03em;font-weight:700}.rep-kpi b{font-size:20px;color:#14275c;font-variant-numeric:tabular-nums}
+.rep-table{width:100%;border-collapse:collapse;font-size:13px}.rep-table th{position:sticky;top:0;z-index:1;background:#f3f6fa;text-align:left;padding:8px;border-bottom:1px solid #dfe6f0;color:#40536d;white-space:nowrap}.rep-table td{padding:7px 8px;border-bottom:1px solid #eef2f7;vertical-align:middle}.rep-table tbody tr:hover td{background:#fafcff}.rep-table td.n,.rep-table th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.rep-table tfoot td{font-weight:700;background:#f3f6fa;position:sticky;bottom:0}
+.rep-scroll{max-height:560px;overflow:auto;border:1px solid #eef2f7;border-radius:12px}.rep-tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}.rep-ok{background:#e3f4e8;color:#1d6b38}.rep-warn{background:#fff3d6;color:#7a5600}.rep-bad{background:#fde4e1;color:#9a2318}.rep-info{background:#e8eef8;color:#2c4a77}
+.rep-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.rep-row label{font-size:13px;color:#40536d;display:flex;gap:6px;align-items:center}.rep-row select,.rep-row input,.rep-table input,.rep-table select{border:1px solid #cfd9e6;border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;background:#fff}.rep-table input{width:100%;box-sizing:border-box}.rep-table input.rep-num{max-width:80px;text-align:right}.rep-table input[type=checkbox]{width:auto}
+.rep-msg{font-size:13px}.rep-note{font-size:12px;color:#6d7e95;margin-top:6px}
+.rp{display:grid;gap:16px;color:#1d2b45}
+.rp-hero{background:linear-gradient(135deg,#14275c 0%,#1f3d85 100%);color:#fff;border-radius:18px;padding:22px 26px;display:grid;gap:18px;box-shadow:0 10px 30px rgba(20,39,92,.18)}
+.rp-hero-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.rp-eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#aebbe0;font-weight:700}
+.rp-hero h1{margin:4px 0 2px;font-size:28px;font-weight:800;color:#fff}.rp-hero p{margin:0;color:#c9d3ee;font-size:13px}
+.rp-actions{display:flex;gap:8px;flex-wrap:wrap}
+.rp-btn{border:0;border-radius:10px;padding:9px 14px;font:700 13px inherit;cursor:pointer;display:inline-flex;gap:7px;align-items:center;line-height:1.1}
+.rp-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rp-btn.light{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.28)}.rp-btn.light:hover{background:rgba(255,255,255,.2)}
+.rp-btn.gold{background:#f0b43c;color:#1b2550}.rp-btn.gold:hover{background:#f5c25b}
+.rp-btn.pri{background:#14275c;color:#fff}.rp-btn.pri:hover{background:#1f3d85}.rp-btn.ghost{background:#fff;color:#14275c;border:1px solid #d5deea}.rp-btn.ghost:hover{background:#f1f5fb}
+.rp-btn.mini{padding:5px 9px;font-size:12px;border-radius:8px}.rp-btn:disabled{opacity:.5;cursor:default}
+.rp-hero-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.rp-hk{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 14px}
+.rp-hk small{display:block;font-size:11px;color:#aebbe0;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+.rp-hk b{display:block;font-size:22px;font-weight:800;margin:4px 0 2px;font-variant-numeric:tabular-nums}.rp-hk span{font-size:12px;color:#c9d3ee}
+.rp-status{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rp-status:empty{display:none}
+.rp-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
+.rp-nav{background:#fff;border:1px solid #dfe6f0;border-radius:16px;padding:10px;position:sticky;top:12px;display:grid;gap:2px}
+.rp-nav h6{margin:10px 10px 4px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#8a97ab}.rp-nav h6:first-child{margin-top:4px}
+.rp-nav button{display:flex;align-items:center;gap:10px;border:0;background:none;border-radius:10px;padding:9px 10px;font:600 13px inherit;color:#33486a;cursor:pointer;text-align:left;width:100%}
+.rp-nav button svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rp-nav button:hover{background:#f1f5fb}.rp-nav button.on{background:#14275c;color:#fff}
+.rp-badge{margin-left:auto;background:#fde4e1;color:#9a2318;border-radius:999px;font-size:11px;padding:1px 7px;font-weight:700}.rp-nav button.on .rp-badge{background:#f0b43c;color:#1b2550}
+.rp-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}.rp-main>*,.rp-grid>*,.rep-card{min-width:0}.rp select{max-width:100%;min-width:0}.rp .rep-row label{flex-wrap:wrap;max-width:100%;min-width:0}
+.rp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.rp-grid .wide{grid-column:1/-1}
+.rp-chart{position:relative;height:270px}
+.rp-alerts{display:grid;gap:8px}
+.rp-alert{display:flex;gap:12px;align-items:center;border:1px solid #eef2f7;border-radius:12px;padding:11px 13px;cursor:pointer;background:#fbfcfe;text-align:left;font:inherit;width:100%}
+.rp-alert:hover{border-color:#c8d5ea;background:#f6f9fe}.rp-alert i{width:10px;height:10px;border-radius:50%;flex:none}
+.rp-alert b{color:#14275c;font-size:14px}.rp-alert span{color:#6d7e95;font-size:12px;display:block;margin-top:2px}.rp-alert em{margin-left:auto;font-style:normal;color:#3E69B4;font-weight:700;font-size:12px;white-space:nowrap}
+.rp-ok-box{display:flex;gap:10px;align-items:center;padding:14px;border-radius:12px;background:#e3f4e8;color:#1d6b38;font-weight:600}
+.rp-months{display:flex;flex-wrap:wrap;gap:6px}.rp-chip{padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700}
+.rp-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 12px}
+.rp-search{flex:1 1 220px;border:1px solid #cfd9e6;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px}
+.rp-dirty{color:#7a5600;font-size:12px;font-weight:700}
+.rp-drag{outline:3px dashed #3E69B4;outline-offset:6px;border-radius:18px}
+.rp-empty{padding:28px;text-align:center;color:#6d7e95;font-size:13px}
+.rp-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start;margin-bottom:12px}.rp-head h3{margin:0 0 4px}.rp-head p{margin:0!important}
+@media(max-width:900px){.rp-layout{grid-template-columns:1fr}.rp-nav{position:static;display:flex;overflow-x:auto;gap:4px}.rp-nav h6{display:none}.rp-nav button{white-space:nowrap;width:auto}.rp-grid{grid-template-columns:1fr}.rp-hero{padding:18px}.rp-hero h1{font-size:22px}}`;
     document.head.append(s);
   }
-  function setBusy(on, text) { REP.busy = on; const b = qs('#repBusy'); if (b) { b.hidden = !on; b.textContent = text || 'Processando…'; } qsa('.rep-wrap button, .rep-wrap input, .rep-wrap select').forEach(x => { if (x.dataset.keep !== '1') x.disabled = on; }); }
+  function setBusy(on, text) { REP.busy = on; const b = qs('#repBusy'); if (b) { b.hidden = !on; b.textContent = text || 'Processando…'; } qsa('.rp button, .rp input, .rp select').forEach(x => { if (x.dataset.keep !== '1') x.disabled = on; }); }
   function msg(text, kind) { const m = qs('#repMsg'); if (m) { m.className = 'rep-msg rep-tag rep-' + (kind || 'info'); m.textContent = text; m.hidden = !text; } }
   function table(headers, rows, foot) {
     return `<div class="rep-scroll"><table class="rep-table"><thead><tr>${headers.map(x => `<th class="${x.n ? 'n' : ''}">${h(x.t || x)}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${headers.length}" style="color:#6d7e95">Nada para mostrar.</td></tr>`}</tbody>${foot ? `<tfoot><tr>${foot}</tr></tfoot>` : ''}</table></div>`;
   }
   function copyTsv(rows) { const t = rows.map(r => r.map(v => typeof v === 'number' ? String(r2(v)).replace('.', ',') : String(v == null ? '' : v)).join('\t')).join('\n'); navigator.clipboard?.writeText(t).then(() => msg('Tabela copiada. É só colar no Excel.', 'ok'), () => msg('Não consegui copiar automaticamente.', 'warn')); }
+  function go(sec, sub) { REP.tab = sec; if (sub) REP.sub = sub; render(); const m = qs('.rp-main'); if (m && m.scrollIntoView) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
   async function load() {
     setBusy(true, 'Carregando dados da representação…');
@@ -7643,141 +7804,275 @@ async function openLogMontage(id) {
     if (!REP.month) REP.month = months.includes(addMonths(new Date(), 0)) ? addMonths(new Date(), 0) : (months[months.length - 1] || addMonths(new Date(), 1));
     return true;
   }
+  async function reload(sec) { REP.data = null; if (sec) REP.tab = sec; await load(); await render(); }
+
   async function render() {
-    css();
+    css(); killCharts();
     const c = qs('#content'); if (!c) return;
     if (!REP.data) { c.innerHTML = '<div class="panel">Carregando…</div>'; if (!(await load())) return; }
-    const tabs = [['resumo', 'Divisão para RCAs'], ['conciliacao', 'Conferência do relatório'], ['parcelas', 'Parcelas a receber'], ['notas', 'Notas fiscais'], ['cadastro', 'Cadastro de clientes']];
-    c.innerHTML = `<div class="rep-wrap"><div class="rep-card"><h3>Representação · De Heus</h3><p class="rep-sub">Suba os XMLs das notas assim que chegarem e o relatório de comissão da De Heus todo mês. O sistema confere as parcelas e calcula a parte de cada RCA e supervisor.</p>
-      <div class="rep-row" style="align-items:stretch"><div class="rep-drop" id="repDropXml" style="flex:1"><b>Notas fiscais (XML)</b><br><small>Arraste aqui ou clique para escolher. Pode mandar várias de uma vez.</small><input type="file" id="repXml" accept=".xml,text/xml" multiple hidden></div>
-      <div class="rep-drop" id="repDropRel" style="flex:1"><b>Relatório de comissão De Heus (.xlsx)</b><br><small>A planilha que a De Heus manda, com a aba "Relatorio".</small><input type="file" id="repRel" accept=".xlsx" hidden></div></div>
-      <div id="repBusy" class="rep-msg rep-tag rep-info" hidden></div><div id="repMsg" class="rep-msg" hidden></div>
-      <p class="rep-note">Os dados ficam numa planilha privada no Google Drive${REP.data.spreadsheetUrl ? ` (<a href="${h(REP.data.spreadsheetUrl)}" target="_blank" rel="noopener">abrir planilha</a>)` : ''}. Só administradores veem esta área.</p></div>
-      <div class="rep-tabs">${tabs.map(t => `<button data-tab="${t[0]}" class="${REP.tab === t[0] ? 'on' : ''}">${t[1]}</button>`).join('')}</div><div id="repBody"></div></div>`;
-    qsa('.rep-tabs button').forEach(b => b.onclick = () => { REP.tab = b.dataset.tab; render(); });
-    bindDrop('#repDropXml', '#repXml', uploadXml); bindDrop('#repDropRel', '#repRel', uploadReport);
-    const body = qs('#repBody');
-    ({ resumo: renderResumo, conciliacao: renderConc, parcelas: renderParcelas, notas: renderNotas, cadastro: renderCadastro })[REP.tab](body);
+    if (!R[REP.tab]) REP.tab = 'painel';
+    const P = pendencias(), badge = {}; P.forEach(p => { badge[p.go] = (badge[p.go] || 0) + p.n; });
+    const fut = openParcels().filter(r => r.situacao === 'A vencer'), div = division(REP.month);
+    const yr = String(new Date().getFullYear()), linhas = REP.data.linhas || [];
+    const comAno = linhas.filter(l => String(l.pagamento).startsWith(yr)).reduce((s, l) => s + num(l.comissao), 0);
+    const totalRep = div.people.reduce((s, p) => s + p.total, 0);
+    c.innerHTML = `<div class="rp" id="rpRoot">
+      <section class="rp-hero"><div class="rp-hero-head"><div><span class="rp-eyebrow">Comissões de representação</span><h1>Representação</h1><p>De Heus e outras representadas · conferência, parcelas a receber e repasse aos RCAs</p></div>
+        <div class="rp-actions"><button class="rp-btn light" id="rpUpXml" title="Pode escolher vários XMLs de uma vez">${icon(ICONS.xml)} Enviar XML das notas</button><button class="rp-btn gold" id="rpUpRel">${icon(ICONS.rel)} Enviar relatório De Heus</button>
+        <input type="file" id="repXml" accept=".xml,text/xml" multiple hidden><input type="file" id="repRel" accept=".xlsx" hidden></div></div>
+        <div class="rp-hero-kpis">
+          <div class="rp-hk"><small>Comissão recebida em ${yr}</small><b>${brl(comAno)}</b><span>${(REP.data.relatorios || []).length} relatório(s) enviados</span></div>
+          <div class="rp-hk"><small>A repassar em ${h(monthLabel(REP.month))}</small><b>${brl(totalRep)}</b><span>${div.people.length} pessoa(s)</span></div>
+          <div class="rp-hk"><small>Parcelas a receber (XML)</small><b>${brl(fut.reduce((s, r) => s + r.valor, 0))}</b><span>comissão estimada ${brl(fut.reduce((s, r) => s + (r.comissao || 0), 0))}</span></div>
+          <div class="rp-hk"><small>Pendências</small><b>${P.length}</b><span>${P.length ? 'veja no Painel' : 'tudo em dia'}</span></div>
+        </div></section>
+      <div class="rp-status"><span id="repBusy" class="rep-msg rep-tag rep-info" hidden></span><span id="repMsg" class="rep-msg" hidden></span></div>
+      <div class="rp-layout"><nav class="rp-nav">${SECTIONS.map(([g, items]) => `<h6>${g}</h6>` + items.map(([k, t]) => `<button data-sec="${k}" class="${REP.tab === k ? 'on' : ''}">${icon(ICONS[k])}<span>${t}</span>${badge[k] ? `<span class="rp-badge">${badge[k]}</span>` : ''}</button>`).join('')).join('')}
+        <p class="rep-note" style="margin:10px">Dica: arraste XMLs ou a planilha da De Heus para qualquer lugar desta tela.</p></nav>
+      <main class="rp-main" id="repBody"></main></div>${datalists()}</div>`;
+    qsa('.rp-nav button').forEach(b => b.onclick = () => go(b.dataset.sec));
+    const ix = qs('#repXml'), ir = qs('#repRel');
+    qs('#rpUpXml').onclick = () => { if (!REP.busy) ix.click(); }; qs('#rpUpRel').onclick = () => { if (!REP.busy) ir.click(); };
+    ix.onchange = () => { if (ix.files.length) uploadXml(Array.from(ix.files)); ix.value = ''; };
+    ir.onchange = () => { if (ir.files.length) uploadReport(Array.from(ir.files)); ir.value = ''; };
+    const root = qs('#rpRoot');
+    root.ondragover = e => { e.preventDefault(); root.classList.add('rp-drag'); };
+    root.ondragleave = e => { if (e.target === root) root.classList.remove('rp-drag'); };
+    root.ondrop = e => {
+      e.preventDefault(); root.classList.remove('rp-drag'); if (REP.busy) return;
+      const fs = Array.from(e.dataTransfer.files || []), xml = fs.filter(f => /\.xml$/i.test(f.name)), xl = fs.filter(f => /\.xlsx$/i.test(f.name));
+      if (xml.length) uploadXml(xml); else if (xl.length) uploadReport(xl); else msg('Arraste arquivos .xml (notas) ou .xlsx (relatório da De Heus).', 'warn');
+    };
+    R[REP.tab](qs('#repBody'), P);
   }
-  function bindDrop(zoneSel, inputSel, fn) {
-    const z = qs(zoneSel), i = qs(inputSel); if (!z || !i) return;
-    z.onclick = () => { if (!REP.busy) i.click(); };
-    i.onchange = () => { if (i.files.length) fn(Array.from(i.files)); i.value = ''; };
-    z.ondragover = e => { e.preventDefault(); z.classList.add('over'); }; z.ondragleave = () => z.classList.remove('over');
-    z.ondrop = e => { e.preventDefault(); z.classList.remove('over'); if (!REP.busy && e.dataTransfer.files.length) fn(Array.from(e.dataTransfer.files)); };
-  }
+
   async function uploadXml(files) {
     setBusy(true, 'Lendo ' + files.length + ' arquivo(s)…'); const notes = [], errors = [];
     for (const f of files) { try { notes.push(await parseNFe(f)); } catch (e) { errors.push(e.message); } }
     try {
       if (!notes.length) throw new Error(errors[0] || 'Nenhuma nota válida.');
       const r = await call('saveNotes', { notes });
-      REP.data = null; await load(); REP.tab = 'notas'; await render();
+      await reload('notas');
       msg(`${r.added} nota(s) nova(s) e ${r.updated} atualizada(s).` + (errors.length ? ` ${errors.length} arquivo(s) com problema: ${errors.slice(0, 3).join('; ')}` : ''), errors.length ? 'warn' : 'ok');
     } catch (e) { setBusy(false); msg(e.message, 'bad'); }
   }
   async function uploadReport(files) {
-    setBusy(true, 'Lendo o relatório…');
-    try {
-      const rep = await parseDeHeus(files[0]);
-      if (!rep.ocp) rep.ocp = (prompt('Não encontrei a ordem de compra (OCP) no arquivo. Digite o número (ex.: OCP-364507):') || '').trim().toUpperCase();
-      if (!rep.ocp) throw new Error('Envio cancelado: falta a ordem de compra.');
-      const exists = (REP.data.relatorios || []).find(r => r.ocp === rep.ocp);
-      const sug = exists && exists.pagamento_rca ? exists.pagamento_rca : addMonths(new Date(), 1);
-      const mes = (prompt(`Relatório ${rep.ocp} com ${rep.lines.length} linhas.\nEm que mês ele será pago aos RCAs? (formato AAAA-MM)\nObs.: o relatório de outubro foi pago aos RCAs em dezembro.`, sug) || '').trim();
-      if (!/^\d{4}-\d{2}$/.test(mes)) throw new Error('Envio cancelado: mês de pagamento inválido.');
-      if (exists && !confirm(`O relatório ${rep.ocp} já foi enviado antes. Substituir pelo arquivo novo?`)) throw new Error('Envio cancelado.');
-      rep.pagamento_rca = mes;
-      const r = await call('saveReport', { report: rep });
-      REP.data = null; REP.ocp = r.ocp; REP.month = mes; await load(); REP.tab = 'conciliacao'; await render();
-      msg(`Relatório ${r.ocp} salvo: ${r.linhas} linhas, comissão total ${brl(r.total)}.`, 'ok');
-    } catch (e) { setBusy(false); msg(e.message, 'bad'); }
+    const done = [];
+    for (const file of files) {
+      setBusy(true, 'Lendo ' + file.name + '…');
+      try {
+        const rep = await parseDeHeus(file);
+        if (!rep.ocp) rep.ocp = (prompt(file.name + '\nNão encontrei a ordem de compra (OCP) no arquivo. Digite o número (ex.: OCP-364507):') || '').trim().toUpperCase();
+        if (!rep.ocp) throw new Error('Envio cancelado: falta a ordem de compra.');
+        const exists = (REP.data.relatorios || []).find(r => r.ocp === rep.ocp);
+        const sug = exists && exists.pagamento_rca ? exists.pagamento_rca : addMonths(new Date(), 1);
+        const mes = (prompt(`Relatório ${rep.ocp} (${rep.periodo || file.name}) com ${rep.lines.length} linhas.\nEm que mês ele será pago aos RCAs? (formato AAAA-MM)\nObs.: o relatório de outubro foi pago aos RCAs em dezembro.`, sug) || '').trim();
+        if (!/^\d{4}-\d{2}$/.test(mes)) throw new Error('Envio cancelado: mês de pagamento inválido.');
+        if (exists && !confirm(`O relatório ${rep.ocp} já foi enviado antes. Substituir pelo arquivo novo?`)) throw new Error('Envio cancelado.');
+        rep.pagamento_rca = mes;
+        const r = await call('saveReport', { report: rep });
+        done.push(`${r.ocp}: ${r.linhas} linhas, comissão ${brl(r.total)}`); REP.ocp = r.ocp; REP.month = mes;
+      } catch (e) { setBusy(false); msg(file.name + ': ' + e.message, 'bad'); if (!done.length) return; break; }
+    }
+    if (done.length) { await reload('conferencia'); msg('Relatório(s) salvo(s) · ' + done.join(' · '), 'ok'); }
+  }
+
+  /* ───────── seções ───────── */
+  function renderPainel(body, P) {
+    const linhas = REP.data.linhas || [], cov = coverage();
+    const byMonth = new Map(); linhas.forEach(l => { const m = String(l.pagamento || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) byMonth.set(m, (byMonth.get(m) || 0) + num(l.comissao)); });
+    const months = Array.from(byMonth.keys()).sort();
+    const byLine = new Map(); linhas.forEach(l => { const k = linhaOf(l.categoria) || 'Outros'; byLine.set(k, (byLine.get(k) || 0) + num(l.comissao)); });
+    const LN = { SUI: 'Suínos', RUM: 'Ruminantes', AVE: 'Aves', AQU: 'Aquicultura', ADT: 'Aditivos', MP: 'Matéria-prima', PET: 'Pet', EQU: 'Equinos' };
+    const lines = Array.from(byLine.entries()).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    const byCli = new Map(); linhas.forEach(l => byCli.set(l.cliente, (byCli.get(l.cliente) || 0) + num(l.comissao)));
+    const top = Array.from(byCli.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const fut = openParcels().filter(r => r.situacao === 'A vencer'), fm = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = fm.get(m) || { v: 0, c: 0 }; o.v += r.valor; o.c += r.comissao || 0; fm.set(m, o); });
+    const fMonths = Array.from(fm.keys()).sort().slice(0, 8);
+    const div = division(REP.month);
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>O que precisa de atenção</h3><p class="rep-sub">Clique num item para ir direto ao lugar certo.</p></div></div>
+        ${P.length ? `<div class="rp-alerts">${P.map((p, i) => `<button class="rp-alert" data-i="${i}"><i style="background:${p.cor}"></i><div><b>${h(p.t)}</b><span>${h(p.d)}</span></div><em>Resolver →</em></button>`).join('')}</div>` : '<div class="rp-ok-box">✓ Tudo em dia: relatórios, notas e cadastros conferem.</div>'}
+        ${cov.have.length ? `<div style="margin-top:14px"><small class="rep-note" style="display:block;margin-bottom:6px">Meses com relatório da De Heus (pela data de pagamento)</small><div class="rp-months">${monthsBetween(cov.have[0], cov.missing.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : cov.have[cov.have.length - 1]).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div></div>` : ''}</div>
+      <div class="rp-grid">
+        <div class="rep-card wide"><h3>Comissão recebida por mês</h3><p class="rep-sub">Comissão da De Heus pela data em que o cliente pagou.</p><div class="rp-chart"><canvas id="rpChMes"></canvas></div></div>
+        <div class="rep-card"><h3>Comissão por linha</h3><p class="rep-sub">Todos os relatórios enviados.</p><div class="rp-chart"><canvas id="rpChLinha"></canvas></div></div>
+        <div class="rep-card"><h3>Maiores clientes</h3><p class="rep-sub">Top 10 em comissão recebida.</p><div class="rp-chart"><canvas id="rpChCli"></canvas></div></div>
+        <div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Pelos XMLs enviados, por mês de vencimento.</p><div class="rp-chart"><canvas id="rpChRec"></canvas></div></div>
+        <div class="rep-card"><h3>Repasse de ${h(monthLabel(REP.month))}</h3><p class="rep-sub">Quanto cada pessoa recebe no mês.</p><div class="rp-chart"><canvas id="rpChRep"></canvas></div></div>
+      </div>`;
+    qsa('.rp-alert', body).forEach(b => b.onclick = () => { const p = P[+b.dataset.i]; go(p.go, p.sub); });
+    chart('rpChMes', 'bar', months.map(monthLabel), [{ label: 'Comissão', data: months.map(m => r2(byMonth.get(m))) }]);
+    chart('rpChLinha', 'doughnut', lines.map(x => LN[x[0]] || x[0]), [{ data: lines.map(x => r2(x[1])) }]);
+    chart('rpChCli', 'bar', top.map(x => cut(x[0], 26)), [{ label: 'Comissão', data: top.map(x => r2(x[1])), backgroundColor: '#3E69B4' }], { horizontal: true });
+    chart('rpChRec', 'bar', fMonths.map(monthLabel), [{ label: 'Valor das parcelas', data: fMonths.map(m => r2(fm.get(m).v)), backgroundColor: '#9cb6dc' }, { label: 'Comissão estimada', data: fMonths.map(m => r2(fm.get(m).c)), backgroundColor: '#14275c' }]);
+    chart('rpChRep', 'bar', div.people.slice(0, 12).map(p => cut(p.pessoa, 22)), [{ label: 'Repasse', data: div.people.slice(0, 12).map(p => p.total), backgroundColor: '#25836D' }], { horizontal: true });
   }
 
   function reportSelect(id) {
     const reps = (REP.data.relatorios || []).slice().sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)));
-    return `<label>Relatório <select id="${id}">${reps.map(r => `<option value="${h(r.ocp)}" ${r.ocp === REP.ocp ? 'selected' : ''}>${h(r.ocp)} · pago aos RCAs em ${h(monthLabel(r.pagamento_rca))}</option>`).join('') || '<option value="">nenhum enviado</option>'}</select></label>`;
+    return `<label>Relatório <select id="${id}">${reps.map(r => `<option value="${h(r.ocp)}" ${r.ocp === REP.ocp ? 'selected' : ''}>${h(r.ocp)} · ${h(monthLabel(reportMonth(r.ocp)))} · pago aos RCAs em ${h(monthLabel(r.pagamento_rca))}</option>`).join('') || '<option value="">nenhum enviado</option>'}</select></label>`;
   }
   function renderResumo(body) {
-    const months = Array.from(new Set((REP.data.relatorios || []).map(r => r.pagamento_rca).filter(Boolean).concat((REP.data.outras || []).map(o => o.pagamento_rca)).concat([REP.month]))).sort();
+    const months = Array.from(new Set((REP.data.relatorios || []).map(r => r.pagamento_rca).filter(Boolean).concat((REP.data.outras || []).map(o => o.pagamento_rca)).concat([REP.month, addMonths(new Date(), 0), addMonths(new Date(), 1)]))).sort();
     const d = division(REP.month), reprs = d.reprs;
     const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + num(r.total_comissao), 0);
     const rows = d.people.map(p => `<tr><td>${h(p.pessoa)}</td>${reprs.map(r => `<td class="n">${p.por[r] ? brl(p.por[r]) : '-'}</td>`).join('')}<td class="n"><b>${brl(p.total)}</b></td></tr>`);
     const outras = (REP.data.outras || []).filter(o => String(o.pagamento_rca) === REP.month);
-    const names = Array.from(new Set((REP.data.rcas || []).map(r => r.name).concat((REP.data.rcas || []).map(r => r.supervisor)).concat((REP.data.cadastro || []).map(r => r.rca)).concat((REP.data.cadastro || []).map(r => r.supervisor)).filter(Boolean))).sort();
-    body.innerHTML = `<div class="rep-card"><div class="rep-row" style="justify-content:space-between"><div><h3>Divisão para RCAs e supervisores</h3><p class="rep-sub">Soma dos relatórios marcados para pagamento no mês escolhido + valores digitados das outras representadas.</p></div>
-      <label>Pagamento aos RCAs em <select id="repMonth">${months.map(m => `<option value="${m}" ${m === REP.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label></div>
-      <div class="rep-kpis"><div class="rep-kpi"><small>Relatórios no mês</small><b>${d.reps.length}</b><div class="rep-note">${d.reps.map(r => h(r.ocp)).join(', ') || 'nenhum'}</div></div><div class="rep-kpi"><small>Comissão recebida (De Heus)</small><b>${brl(totalRel)}</b></div><div class="rep-kpi"><small>Total a repassar</small><b>${brl(totalGeral)}</b></div><div class="rep-kpi"><small>Clientes sem RCA</small><b>${brl(totalSem)}</b><div class="rep-note">comissão De Heus sem dono no cadastro</div></div></div>
-      <div style="margin-top:14px">${table([{ t: 'Pessoa' }].concat(reprs.map(r => ({ t: r, n: 1 }))).concat([{ t: 'Comissão Representação', n: 1 }]), rows, `<td>Total</td>${reprs.map(r => `<td class="n">${brl(d.people.reduce((s, p) => s + (p.por[r] || 0), 0))}</td>`).join('')}<td class="n">${brl(totalGeral)}</td>`)}</div>
-      <div class="rep-row" style="margin-top:10px"><button class="btn ghost" id="repCopyDiv">Copiar para o Excel</button></div></div>
-      <div class="rep-card"><h3>Outras representadas (valores digitados)</h3><p class="rep-sub">Vetanco, DeLaval, Farenzena, Danbred… Digite o valor que cada pessoa recebe em ${h(monthLabel(REP.month))}.</p>
-      <datalist id="repNames">${names.map(n => `<option value="${h(n)}">`).join('')}</datalist><datalist id="repReprs">${['Vetanco', 'DeLaval', 'Farenzena', 'Danbred'].map(n => `<option value="${n}">`).join('')}</datalist>
-      ${table(['Pessoa', 'Representada', { t: 'Valor (R$)', n: 1 }, 'Observação', ''], outras.concat([{}]).map(o => `<tr><td><input list="repNames" data-f="pessoa" value="${h(o.pessoa || '')}"></td><td><input list="repReprs" data-f="representada" value="${h(o.representada || '')}"></td><td><input class="rep-num" data-f="valor" value="${o.valor != null && o.valor !== '' ? String(num(o.valor)).replace('.', ',') : ''}"></td><td><input data-f="observacao" value="${h(o.observacao || '')}"></td><td><button class="btn ghost rep-del">×</button></td></tr>`), null).replace('rep-scroll', 'rep-scroll" id="repOutras')}
-      <div class="rep-row" style="margin-top:10px"><button class="btn ghost" id="repAddOutra">+ Linha</button><button class="btn" id="repSaveOutras">Salvar valores de ${h(monthLabel(REP.month))}</button></div></div>
-      ${d.semRca.length ? `<div class="rep-card"><h3>Comissão De Heus sem RCA no cadastro</h3><p class="rep-sub">Esses clientes não estão ligados a nenhum RCA. Se algum deve gerar comissão, cadastre na aba "Cadastro de clientes".</p>${table(['Cliente [linha]', { t: 'Comissão De Heus', n: 1 }], d.semRca.map(x => `<tr><td>${h(x[0])}</td><td class="n">${brl(x[1])}</td></tr>`), `<td>Total</td><td class="n">${brl(totalSem)}</td>`)}</div>` : ''}`;
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Repasse aos RCAs e supervisores</h3><p class="rep-sub">Soma dos relatórios marcados para pagamento no mês + valores digitados das outras representadas.</p></div>
+      <label class="rep-row">Pagamento em <select id="repMonth">${months.map(m => `<option value="${m}" ${m === REP.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label></div>
+      <div class="rep-kpis"><div class="rep-kpi"><small>Relatórios no mês</small><b>${d.reps.length}</b><div class="rep-note">${d.reps.map(r => h(r.ocp)).join(', ') || 'nenhum'}</div></div><div class="rep-kpi"><small>Comissão recebida (De Heus)</small><b>${brl(totalRel)}</b></div><div class="rep-kpi"><small>Total a repassar</small><b>${brl(totalGeral)}</b></div><div class="rep-kpi"><small>Clientes sem RCA</small><b>${brl(totalSem)}</b><div class="rep-note">comissão De Heus sem dono nas regras</div></div></div>
+      <div class="rp-grid" style="margin-top:14px"><div>${table([{ t: 'Pessoa' }].concat(reprs.map(r => ({ t: r, n: 1 }))).concat([{ t: 'Total', n: 1 }]), rows, `<td>Total</td>${reprs.map(r => `<td class="n">${brl(d.people.reduce((s, p) => s + (p.por[r] || 0), 0))}</td>`).join('')}<td class="n">${brl(totalGeral)}</td>`)}</div>
+      <div class="rp-chart"><canvas id="rpChDiv"></canvas></div></div>
+      <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyDiv">Copiar para o Excel</button></div></div>
+      <div class="rep-card"><h3>Outras representadas (valores digitados)</h3><p class="rep-sub">Digite o valor que cada pessoa recebe de cada representada em ${h(monthLabel(REP.month))}. As listas vêm dos cadastros.</p>
+      ${table(['Pessoa', 'Representada', { t: 'Valor (R$)', n: 1 }, 'Observação', ''], outras.concat([{}]).map(o => `<tr><td><input list="rpPessoas" data-f="pessoa" value="${h(o.pessoa || '')}"></td><td><input list="rpRepr" data-f="representada" value="${h(o.representada || '')}"></td><td><input class="rep-num" data-f="valor" value="${o.valor != null && o.valor !== '' ? String(num(o.valor)).replace('.', ',') : ''}"></td><td><input data-f="observacao" value="${h(o.observacao || '')}"></td><td><button class="rp-btn ghost mini rep-del">×</button></td></tr>`), null).replace('rep-scroll', 'rep-scroll" id="repOutras')}
+      <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repAddOutra">+ Linha</button><button class="rp-btn pri" id="repSaveOutras">Salvar valores de ${h(monthLabel(REP.month))}</button></div></div>
+      ${d.semRca.length ? `<div class="rep-card"><h3>Comissão De Heus sem RCA</h3><p class="rep-sub">Esses clientes não estão em nenhuma regra de divisão. <a href="#" id="rpGoRegras">Criar regras →</a></p>${table(['Cliente [linha]', { t: 'Comissão De Heus', n: 1 }], d.semRca.map(x => `<tr><td>${h(x[0])}</td><td class="n">${brl(x[1])}</td></tr>`), `<td>Total</td><td class="n">${brl(totalSem)}</td>`)}</div>` : ''}`;
+    chart('rpChDiv', 'bar', d.people.map(p => cut(p.pessoa, 22)), reprs.map((r, i) => ({ label: r, data: d.people.map(p => p.por[r] || 0), backgroundColor: PAL[i % PAL.length] })), { horizontal: true, stacked: true });
     qs('#repMonth').onchange = e => { REP.month = e.target.value; render(); };
-    qs('#repCopyDiv').onclick = () => copyTsv([['Pessoa'].concat(reprs).concat(['Comissão Representação'])].concat(d.people.map(p => [p.pessoa].concat(reprs.map(r => p.por[r] || 0)).concat([p.total]))));
+    qs('#repCopyDiv').onclick = () => copyTsv([['Pessoa'].concat(reprs).concat(['Total'])].concat(d.people.map(p => [p.pessoa].concat(reprs.map(r => p.por[r] || 0)).concat([p.total]))));
+    const gr = qs('#rpGoRegras'); if (gr) gr.onclick = e => { e.preventDefault(); go('regras'); };
     const tbody = qs('#repOutras tbody');
     const bindDel = () => qsa('.rep-del', tbody).forEach(b => b.onclick = () => b.closest('tr').remove()); bindDel();
-    qs('#repAddOutra').onclick = () => { tbody.insertAdjacentHTML('beforeend', `<tr><td><input list="repNames" data-f="pessoa"></td><td><input list="repReprs" data-f="representada"></td><td><input class="rep-num" data-f="valor"></td><td><input data-f="observacao"></td><td><button class="btn ghost rep-del">×</button></td></tr>`); bindDel(); };
+    qs('#repAddOutra').onclick = () => { tbody.insertAdjacentHTML('beforeend', `<tr><td><input list="rpPessoas" data-f="pessoa"></td><td><input list="rpRepr" data-f="representada"></td><td><input class="rep-num" data-f="valor"></td><td><input data-f="observacao"></td><td><button class="rp-btn ghost mini rep-del">×</button></td></tr>`); bindDel(); };
     qs('#repSaveOutras').onclick = async () => {
       const rows = qsa('tr', tbody).map(tr => { const o = {}; qsa('input', tr).forEach(i => o[i.dataset.f] = i.value.trim()); o.valor = num(String(o.valor || '').replace(/\./g, '').replace(',', '.')); return o; }).filter(o => o.pessoa && o.representada && o.valor);
-      setBusy(true, 'Salvando…'); try { await call('saveOutras', { pagamento_rca: REP.month, rows }); REP.data = null; await load(); await render(); msg('Valores salvos.', 'ok'); } catch (e) { setBusy(false); msg(e.message, 'bad'); }
+      setBusy(true, 'Salvando…'); try { await call('saveOutras', { pagamento_rca: REP.month, rows }); await reload(); msg('Valores salvos.', 'ok'); } catch (e) { setBusy(false); msg(e.message, 'bad'); }
     };
   }
   function renderConc(body) {
-    if (!REP.ocp) { body.innerHTML = '<div class="rep-card">Nenhum relatório enviado ainda. Suba a planilha da De Heus no quadro acima.</div>'; return; }
-    const rep = (REP.data.relatorios || []).find(r => r.ocp === REP.ocp) || {}, rows = conciliation(REP.ocp);
-    const cnt = k => rows.filter(r => r.status === k).length, total = rows.reduce((s, r) => s + r.comissao, 0);
-    const mm = Array.from(new Set([addMonths(new Date(), -1), addMonths(new Date(), 0), addMonths(new Date(), 1), addMonths(new Date(), 2), rep.pagamento_rca].filter(Boolean))).sort();
-    body.innerHTML = `<div class="rep-card"><div class="rep-row" style="justify-content:space-between"><div><h3>Conferência do relatório</h3><p class="rep-sub">Cada parcela paga no relatório da De Heus comparada com o XML da nota.</p></div><div class="rep-row">${reportSelect('repOcp')}
-      <label>Pagar aos RCAs em <select id="repPayMonth">${mm.map(m => `<option value="${m}" ${m === rep.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label><button class="btn ghost" id="repDelRep">Remover relatório</button></div></div>
-      <div class="rep-kpis"><div class="rep-kpi"><small>Comissão do relatório</small><b>${brl(total)}</b><div class="rep-note">${h(rep.periodo || '')} · ${num(rep.linhas)} linhas</div></div><div class="rep-kpi"><small>Parcelas que conferem</small><b>${cnt('ok')}</b></div><div class="rep-kpi"><small>NF não enviada / a revisar</small><b>${cnt('warn')}</b></div><div class="rep-kpi"><small>Divergências</small><b>${cnt('bad')}</b></div></div>
-      <div style="margin-top:14px">${table(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, 'Vencimento', 'Pagamento', { t: 'Valor pago', n: 1 }, { t: 'Comissão', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.fatura)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor_fatura)}</td><td>${dbr(r.vencimento)}</td><td>${dbr(r.pagamento)}</td><td class="n">${brl(r.valor_pago)}</td><td class="n">${brl(r.comissao)}</td><td><span class="rep-tag rep-${r.status}">${h(r.msg)}</span></td></tr>`), `<td colspan="7">Total</td><td class="n">${brl(total)}</td><td></td>`)}</div>
-      <div class="rep-row" style="margin-top:10px"><button class="btn ghost" id="repCopyConc">Copiar para o Excel</button></div></div>`;
+    if (!REP.ocp) { body.innerHTML = '<div class="rep-card rp-empty">Nenhum relatório enviado ainda. Use o botão "Enviar relatório De Heus" no topo.</div>'; return; }
+    const rep = (REP.data.relatorios || []).find(r => r.ocp === REP.ocp) || {}, all = conciliation(REP.ocp);
+    const f = REP.concFilter || 'todos', rows = f === 'todos' ? all : all.filter(r => r.status === f);
+    const cnt = k => all.filter(r => r.status === k).length, total = all.reduce((s, r) => s + r.comissao, 0);
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Conferência do relatório</h3><p class="rep-sub">Cada parcela paga no relatório da De Heus comparada com o XML da nota.</p></div><div class="rep-row">${reportSelect('repOcp')}</div></div>
+      <div class="rep-kpis"><div class="rep-kpi"><small>Comissão do relatório</small><b>${brl(total)}</b><div class="rep-note">${h(rep.periodo || '')} · ${num(rep.linhas)} linhas</div></div><div class="rep-kpi"><small>Conferem</small><b style="color:#1d6b38">${cnt('ok')}</b></div><div class="rep-kpi"><small>NF não enviada / a revisar</small><b style="color:#7a5600">${cnt('warn')}</b></div><div class="rep-kpi"><small>Divergências</small><b style="color:#9a2318">${cnt('bad')}</b></div></div>
+      <div class="rep-tabs" style="margin:14px 0 10px">${[['todos', 'Todas'], ['bad', 'Divergências'], ['warn', 'A revisar'], ['ok', 'Conferem'], ['info', 'Devoluções']].map(([k, t]) => `<button data-f="${k}" class="${f === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${table(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, 'Vencimento', 'Pagamento', { t: 'Valor pago', n: 1 }, { t: 'Comissão', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.fatura)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor_fatura)}</td><td>${dbr(r.vencimento)}</td><td>${dbr(r.pagamento)}</td><td class="n">${brl(r.valor_pago)}</td><td class="n">${brl(r.comissao)}</td><td><span class="rep-tag rep-${r.status}">${h(r.msg)}</span></td></tr>`), `<td colspan="7">Total</td><td class="n">${brl(rows.reduce((s, r) => s + r.comissao, 0))}</td><td></td>`)}
+      <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyConc">Copiar para o Excel</button></div></div>`;
     qs('#repOcp').onchange = e => { REP.ocp = e.target.value; render(); };
-    qs('#repPayMonth').onchange = async e => { setBusy(true, 'Salvando…'); try { await call('setReportMonth', { ocp: REP.ocp, pagamento_rca: e.target.value }); REP.data = null; await load(); await render(); msg('Mês de pagamento atualizado.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } };
-    qs('#repDelRep').onclick = async () => { if (!confirm('Remover o relatório ' + REP.ocp + '? As notas fiscais continuam salvas.')) return; setBusy(true, 'Removendo…'); try { await call('deleteReport', { ocp: REP.ocp }); REP.data = null; REP.ocp = ''; await load(); await render(); msg('Relatório removido.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } };
+    qsa('.rep-tabs button', body).forEach(b => b.onclick = () => { REP.concFilter = b.dataset.f; render(); });
     qs('#repCopyConc').onclick = () => copyTsv([['NF', 'Cliente', 'Emissão', 'Valor NF', 'Vencimento', 'Pagamento', 'Valor pago', 'Comissão', 'Situação']].concat(rows.map(r => [r.fatura, r.cliente, dbr(r.emissao), r.valor_fatura, dbr(r.vencimento), dbr(r.pagamento), r.valor_pago, r.comissao, r.msg])));
   }
-  function renderParcelas(body) {
-    const rows = openParcels(), venc = rows.filter(r => r.situacao !== 'A vencer'), fut = rows.filter(r => r.situacao === 'A vencer');
-    const sum = (a, k) => a.reduce((s, r) => s + (num(r[k]) || 0), 0);
-    const byMonth = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = byMonth.get(m) || { v: 0, c: 0, n: 0 }; o.v += r.valor; o.c += r.comissao || 0; o.n++; byMonth.set(m, o); });
-    body.innerHTML = `<div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Parcelas dos XMLs que ainda não apareceram pagas em nenhum relatório. A comissão é estimada com o percentual que a nota (ou o cliente) já teve.</p>
-      <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b>${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div></div>
-      ${byMonth.size ? `<div style="margin-top:14px">${table(['Mês de vencimento', { t: 'Parcelas', n: 1 }, { t: 'Valor', n: 1 }, { t: 'Comissão estimada', n: 1 }], Array.from(byMonth.entries()).sort().map(([m, o]) => `<tr><td>${monthLabel(m)}</td><td class="n">${o.n}</td><td class="n">${brl(o.v)}</td><td class="n">${brl(o.c)}</td></tr>`))}</div>` : ''}
-      <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.situacao === 'A vencer' ? 'info' : 'warn'}">${h(r.situacao)}</span></td></tr>`))}</div>
-      <div class="rep-row" style="margin-top:10px"><button class="btn ghost" id="repCopyParc">Copiar para o Excel</button></div></div>`;
-    qs('#repCopyParc').onclick = () => copyTsv([['NF', 'Cliente', 'Parcela', 'Vencimento', 'Valor', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, r.parcela, dbr(r.vencimento), r.valor, r.comissao == null ? '' : r.comissao, r.situacao])));
+  function renderReceber(body) {
+    const sub = REP.sub === 'semxml' ? 'semxml' : 'xml', sum = (a, k) => a.reduce((s, r) => s + (num(r[k]) || 0), 0);
+    const tabs = `<div class="rep-tabs" style="margin-bottom:4px"><button data-s="xml" class="${sub === 'xml' ? 'on' : ''}">Parcelas dos XMLs</button><button data-s="semxml" class="${sub === 'semxml' ? 'on' : ''}">Notas com saldo sem XML</button></div>`;
+    if (sub === 'xml') {
+      const rows = openParcels(), venc = rows.filter(r => r.situacao !== 'A vencer'), fut = rows.filter(r => r.situacao === 'A vencer');
+      const byMonth = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = byMonth.get(m) || { v: 0, c: 0, n: 0 }; o.v += r.valor; o.c += r.comissao || 0; o.n++; byMonth.set(m, o); });
+      const ms = Array.from(byMonth.keys()).sort();
+      body.innerHTML = `${tabs}<div class="rep-card"><h3>Parcelas a receber</h3><p class="rep-sub">Parcelas dos XMLs que ainda não apareceram pagas em nenhum relatório. A comissão é estimada com o percentual que a nota (ou o cliente) já teve.</p>
+        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(fut, 'valor'))}</b><div class="rep-note">${fut.length} parcelas · comissão est. ${brl(sum(fut, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#9a2318">${brl(sum(venc, 'valor'))}</b><div class="rep-note">${venc.length} parcelas · confira com a De Heus</div></div></div>
+        <div class="rp-chart" style="margin-top:14px;height:230px"><canvas id="rpChRec2"></canvas></div>
+        <div style="margin-top:14px">${table(['NF', 'Cliente', 'Parcela', 'Vencimento', { t: 'Valor', n: 1 }, { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${h(r.parcela)}</td><td>${dbr(r.vencimento)}</td><td class="n">${brl(r.valor)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td><span class="rep-tag rep-${r.situacao === 'A vencer' ? 'info' : 'warn'}">${h(r.situacao)}</span></td></tr>`))}</div>
+        <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyParc">Copiar para o Excel</button></div></div>`;
+      chart('rpChRec2', 'bar', ms.map(monthLabel), [{ label: 'Valor das parcelas', data: ms.map(m => r2(byMonth.get(m).v)), backgroundColor: '#9cb6dc' }, { label: 'Comissão estimada', data: ms.map(m => r2(byMonth.get(m).c)), backgroundColor: '#14275c' }]);
+      qs('#repCopyParc').onclick = () => copyTsv([['NF', 'Cliente', 'Parcela', 'Vencimento', 'Valor', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, r.parcela, dbr(r.vencimento), r.valor, r.comissao == null ? '' : r.comissao, r.situacao])));
+    } else {
+      const rows = openWithoutXml(), firm = rows.filter(r => r.situ === 'aberto'), late = rows.filter(r => r.situ === 'vencida'), doubt = rows.filter(r => r.situ === 'conferir');
+      body.innerHTML = `${tabs}<div class="rep-card"><h3>Notas com saldo em aberto sem XML</h3><p class="rep-sub">Notas que aparecem nos relatórios da De Heus com parte ainda não paga, mas cujo XML não foi enviado. Suba o XML delas para acompanhar cada parcela.</p>
+        <div class="rep-kpis"><div class="rep-kpi"><small>A vencer</small><b>${brl(sum(firm, 'saldo'))}</b><div class="rep-note">${firm.length} nota(s) · comissão est. ${brl(sum(firm, 'comissao'))}</div></div><div class="rep-kpi"><small>Vencidas sem pagamento</small><b style="color:#9a2318">${brl(sum(late, 'saldo'))}</b><div class="rep-note">${late.length} nota(s) · confira com a De Heus</div></div><div class="rep-kpi"><small>A conferir</small><b style="color:#7a5600">${brl(sum(doubt, 'saldo'))}</b><div class="rep-note">${doubt.length} nota(s) que podem ter sido pagas em meses sem relatório</div></div></div>
+        <div style="margin-top:14px">${table(['NF', 'Cliente', 'Emissão', { t: 'Valor NF', n: 1 }, { t: 'Pago nos relatórios', n: 1 }, { t: 'Saldo', n: 1 }, { t: 'Parcelas vistas', n: 1 }, 'Último pagamento', { t: 'Comissão est.', n: 1 }, 'Situação'], rows.map(r => `<tr><td>${h(r.nf)}</td><td>${h(r.cliente)}</td><td>${dbr(r.emissao)}</td><td class="n">${brl(r.valor)}</td><td class="n">${brl(r.pago)}</td><td class="n"><b>${brl(r.saldo)}</b></td><td class="n">${r.estimadas == null ? r.vistas + ' (parcial)' : r.vistas + ' de ~' + r.estimadas}</td><td>${dbr(r.ultimo)}</td><td class="n">${r.comissao == null ? '—' : brl(r.comissao)}</td><td>${r.situ === 'conferir' ? `<span class="rep-tag rep-warn" title="Pode ter sido paga nesse mês">Conferir: falta relatório de ${h(r.conferir.map(monthLabel).join(', '))}</span>` : r.situ === 'vencida' ? '<span class="rep-tag rep-bad">Vencida sem pagamento · falta XML</span>' : '<span class="rep-tag rep-info">A vencer · falta XML</span>'}</td></tr>`))}</div>
+        <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyNox">Copiar para o Excel</button><button class="rp-btn pri" id="repNoxUp">${icon(ICONS.xml)} Enviar XMLs</button></div></div>`;
+      qs('#repCopyNox').onclick = () => copyTsv([['NF', 'Cliente', 'Emissão', 'Valor NF', 'Pago nos relatórios', 'Saldo', 'Parcelas vistas', 'Último pagamento', 'Comissão estimada', 'Situação']].concat(rows.map(r => [r.nf, r.cliente, dbr(r.emissao), r.valor, r.pago, r.saldo, r.estimadas == null ? r.vistas + ' (parcial)' : r.vistas + ' de ~' + r.estimadas, dbr(r.ultimo), r.comissao == null ? '' : r.comissao, r.situ === 'conferir' ? 'Conferir: falta relatório de ' + r.conferir.map(monthLabel).join(', ') : r.situ === 'vencida' ? 'Vencida sem pagamento' : 'A vencer'])));
+      qs('#repNoxUp').onclick = () => qs('#repXml').click();
+    }
+    qsa('.rep-tabs button[data-s]', body).forEach(b => b.onclick = () => { REP.sub = b.dataset.s; render(); });
   }
   function renderNotas(body) {
-    const paid = paidMap(), notes = (REP.data.notas || []).slice().sort((a, b) => String(b.emissao).localeCompare(String(a.emissao)));
-    body.innerHTML = `<div class="rep-card"><h3>Notas fiscais enviadas</h3><p class="rep-sub">${notes.length} nota(s). Para corrigir uma nota, é só enviar o XML de novo: ele substitui o anterior.</p>
-      ${table(['NF', 'Emissão', 'Cliente', 'Emitente', { t: 'Valor', n: 1 }, { t: 'Parcelas', n: 1 }, { t: 'Já pago (relatórios)', n: 1 }, { t: 'Comissão recebida', n: 1 }, ''], notes.map(n => { const p = paid.get(nfKey(n.numero)); return `<tr><td>${h(n.numero)}</td><td>${dbr(n.emissao)}</td><td>${h(n.cliente)}</td><td>${h(n.emitente)}</td><td class="n">${brl(n.valor)}</td><td class="n">${h(n.parcelas)}</td><td class="n">${p ? brl(p.pago) : '-'}</td><td class="n">${p ? brl(p.com) : '-'}</td><td><button class="btn ghost rep-del-nf" data-k="${h(n.chave)}" title="Remover nota">×</button></td></tr>`; }))}</div>`;
-    qsa('.rep-del-nf', body).forEach(b => b.onclick = async () => { if (!confirm('Remover esta nota e as parcelas dela?')) return; setBusy(true, 'Removendo…'); try { await call('deleteNote', { chave: b.dataset.k }); REP.data = null; await load(); await render(); } catch (e) { setBusy(false); msg(e.message, 'bad'); } });
+    const paid = paidMap(), q = norm(REP.q || ''), all = (REP.data.notas || []).slice().sort((a, b) => String(b.emissao).localeCompare(String(a.emissao)));
+    const notes = q ? all.filter(n => norm(n.numero + ' ' + n.cliente + ' ' + n.emitente).includes(q)) : all;
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Notas fiscais enviadas</h3><p class="rep-sub">${all.length} nota(s). Para corrigir uma nota, envie o XML de novo: ele substitui o anterior.</p></div><button class="rp-btn pri" id="rpNotasUp">${icon(ICONS.xml)} Enviar XMLs</button></div>
+      <div class="rp-toolbar"><input class="rp-search" id="rpQ" placeholder="Buscar por número, cliente ou emitente…" value="${h(REP.q || '')}" data-keep="1"></div>
+      ${table(['NF', 'Emissão', 'Cliente', 'Emitente', { t: 'Valor', n: 1 }, { t: 'Parcelas', n: 1 }, { t: 'Já pago (relatórios)', n: 1 }, { t: 'Comissão recebida', n: 1 }, ''], notes.map(n => { const p = paid.get(nfKey(n.numero)); return `<tr><td>${h(n.numero)}</td><td>${dbr(n.emissao)}</td><td>${h(n.cliente)}</td><td>${h(cut(n.emitente, 30))}</td><td class="n">${brl(n.valor)}</td><td class="n">${h(n.parcelas)}</td><td class="n">${p ? brl(p.pago) : '-'}</td><td class="n">${p ? brl(p.com) : '-'}</td><td><button class="rp-btn ghost mini rep-del-nf" data-k="${h(n.chave)}" title="Remover nota">×</button></td></tr>`; }), `<td colspan="4">Total (${notes.length})</td><td class="n">${brl(notes.reduce((s, n) => s + num(n.valor), 0))}</td><td colspan="4"></td>`)}</div>`;
+    qs('#rpNotasUp').onclick = () => qs('#repXml').click();
+    const qi = qs('#rpQ'); qi.oninput = () => { clearTimeout(REP.qt); REP.qt = setTimeout(() => { REP.q = qi.value; render(); const n = qs('#rpQ'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); };
+    qsa('.rep-del-nf', body).forEach(b => b.onclick = async () => { if (!confirm('Remover esta nota e as parcelas dela?')) return; setBusy(true, 'Removendo…'); try { await call('deleteNote', { chave: b.dataset.k }); await reload(); msg('Nota removida.', 'ok'); } catch (e) { setBusy(false); msg(e.message, 'bad'); } });
   }
-  function renderCadastro(body) {
-    const rows = (REP.data.cadastro || []).slice();
-    const seen = new Map(); (REP.data.linhas || []).forEach(l => { const k = l.cliente + '|' + linhaOf(l.categoria); seen.set(k, (seen.get(k) || 0) + num(l.comissao)); });
-    const missing = Array.from(seen.entries()).filter(([k]) => { const [c, lin] = k.split('|'); return !cadastroFor(c, lin + '_').length; }).sort((a, b) => b[1] - a[1]);
-    const names = Array.from(new Set((REP.data.rcas || []).map(r => r.name).concat((REP.data.rcas || []).map(r => r.supervisor)).concat(rows.map(r => r.rca)).concat(rows.map(r => r.supervisor)).filter(Boolean))).sort();
-    const clients = Array.from(new Set((REP.data.linhas || []).map(l => l.cliente).concat((REP.data.notas || []).map(n => n.cliente)).filter(Boolean))).sort();
-    const line = r => `<tr><td><input list="repCli" data-f="cliente" value="${h(r.cliente || '')}"></td><td><input data-f="linha" value="${h(r.linha || '*')}" style="max-width:70px"></td><td><input list="repNames2" data-f="rca" value="${h(r.rca || '')}"></td><td><input class="rep-num" data-f="pct_rca" value="${r.pct_rca != null && r.pct_rca !== '' ? h(String(num(r.pct_rca)).replace('.', ',')) : '25'}"></td><td><input list="repNames2" data-f="supervisor" value="${h(r.supervisor || '')}"></td><td><input class="rep-num" data-f="pct_supervisor" value="${r.pct_supervisor != null && r.pct_supervisor !== '' ? h(String(num(r.pct_supervisor)).replace('.', ',')) : ''}"></td><td><input data-f="observacao" value="${h(r.observacao || '')}"></td><td><button class="btn ghost rep-del">×</button></td></tr>`;
-    body.innerHTML = `<div class="rep-card"><h3>Cadastro: cliente + linha → RCA e supervisor</h3><p class="rep-sub">Regra usada na divisão. <b>Linha</b> é o começo da "Categoria de venda" do relatório (SUI = suínos, RUM = ruminantes…); use <b>*</b> para todas as linhas. Quando o cliente tem uma linha específica cadastrada, ela vale no lugar do "*". Se o mesmo cliente e linha tiverem mais de um RCA, todos recebem.</p>
-      <datalist id="repNames2">${names.map(n => `<option value="${h(n)}">`).join('')}</datalist><datalist id="repCli">${clients.map(n => `<option value="${h(n)}">`).join('')}</datalist>
-      <div id="repCad">${table(['Cliente (como vem no relatório)', 'Linha', 'RCA', { t: '% RCA', n: 1 }, 'Supervisor', { t: '% Superv.', n: 1 }, 'Observação', ''], rows.map(line))}</div>
-      <div class="rep-row" style="margin-top:10px"><button class="btn ghost" id="repAddCad">+ Linha</button><button class="btn" id="repSaveCad">Salvar cadastro</button></div></div>
-      ${missing.length ? `<div class="rep-card"><h3>Clientes dos relatórios sem cadastro</h3><p class="rep-sub">Clique em "Adicionar" para levar o cliente para o cadastro acima e escolher o RCA.</p>${table(['Cliente', 'Linha', { t: 'Comissão De Heus (todos os relatórios)', n: 1 }, ''], missing.map(([k, v]) => { const [c, lin] = k.split('|'); return `<tr><td>${h(c)}</td><td>${h(lin || '—')}</td><td class="n">${brl(v)}</td><td><button class="btn ghost rep-addmiss" data-c="${h(c)}" data-l="${h(lin || '*')}">Adicionar</button></td></tr>`; }))}</div>` : ''}`;
-    const tbody = qs('#repCad tbody'); const empty = tbody.querySelector('td[colspan]'); if (empty) empty.parentElement.remove();
-    const bindDel = () => qsa('.rep-del', tbody).forEach(b => b.onclick = () => b.closest('tr').remove()); bindDel();
-    qs('#repAddCad').onclick = () => { tbody.insertAdjacentHTML('beforeend', line({})); bindDel(); };
-    qsa('.rep-addmiss', body).forEach(b => b.onclick = () => { tbody.insertAdjacentHTML('beforeend', line({ cliente: b.dataset.c, linha: b.dataset.l })); bindDel(); b.closest('tr').remove(); tbody.lastElementChild.querySelector('[data-f=rca]').focus(); });
-    qs('#repSaveCad').onclick = async () => {
-      const out = qsa('tr', tbody).map(tr => { const o = {}; qsa('input', tr).forEach(i => o[i.dataset.f] = i.value.trim()); o.pct_rca = num(String(o.pct_rca || '').replace(',', '.')); o.pct_supervisor = num(String(o.pct_supervisor || '').replace(',', '.')); o.linha = (o.linha || '*').toUpperCase(); return o; }).filter(o => o.cliente);
-      setBusy(true, 'Salvando cadastro…'); try { await call('saveCadastro', { rows: out }); REP.data = null; await load(); await render(); msg('Cadastro salvo.', 'ok'); } catch (e) { setBusy(false); msg(e.message, 'bad'); }
+  function renderRelatorios(body) {
+    const cov = coverage(), reps = (REP.data.relatorios || []).slice().sort((a, b) => String(reportMonth(b.ocp)).localeCompare(String(reportMonth(a.ocp))));
+    const opts = cur => Array.from(new Set([addMonths(new Date(), -2), addMonths(new Date(), -1), addMonths(new Date(), 0), addMonths(new Date(), 1), addMonths(new Date(), 2), cur].filter(Boolean))).sort();
+    const end = cov.have.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : '';
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Relatórios de comissão da De Heus</h3><p class="rep-sub">Um relatório por mês. O mês de referência é o mês em que os clientes pagaram; o mês de repasse é quando os RCAs recebem.</p></div><button class="rp-btn gold" id="rpRelUp">${icon(ICONS.rel)} Enviar relatório</button></div>
+      ${cov.have.length ? `<div class="rp-months" style="margin-bottom:14px">${monthsBetween(cov.have[0], end).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div>` : ''}
+      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(r.total_comissao)}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + num(r.total_comissao), 0))}</td><td colspan="2"></td>`)}</div>`;
+    qs('#rpRelUp').onclick = () => qs('#repRel').click();
+    qsa('.rp-open', body).forEach(a => a.onclick = e => { e.preventDefault(); REP.ocp = a.dataset.o; go('conferencia'); });
+    qsa('.rp-paymonth', body).forEach(s => s.onchange = async () => { setBusy(true, 'Salvando…'); try { await call('setReportMonth', { ocp: s.dataset.o, pagamento_rca: s.value }); await reload(); msg('Mês de repasse atualizado.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
+    qsa('.rp-delrep', body).forEach(b => b.onclick = async () => { if (!confirm('Remover o relatório ' + b.dataset.o + '? As notas fiscais continuam salvas.')) return; setBusy(true, 'Removendo…'); try { await call('deleteReport', { ocp: b.dataset.o }); if (REP.ocp === b.dataset.o) REP.ocp = ''; await reload(); msg('Relatório removido.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
+  }
+
+  // Editor genérico dos pré-cadastros (clientes, pessoas, representadas).
+  function renderTable(body, kind) {
+    const T = TABLES[kind], rows = (REP.data[kind] || []).slice().sort((a, b) => String(a[T.key]).localeCompare(String(b[T.key]), 'pt-BR'));
+    const cell = (c, r) => {
+      const v = r[c.f] == null ? '' : r[c.f];
+      if (c.type === 'check') return `<td style="text-align:center"><input type="checkbox" data-f="${c.f}" ${r[c.f] === undefined || isOn(v) ? 'checked' : ''}></td>`;
+      if (c.type === 'select') return `<td><select data-f="${c.f}">${c.opts.map(o => `<option ${String(v) === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>`;
+      if (c.type === 'num') return `<td><input class="rep-num" data-f="${c.f}" value="${v === '' ? '' : h(String(num(v)).replace('.', ','))}"></td>`;
+      return `<td><input data-f="${c.f}" ${c.list ? `list="${c.list}"` : ''} value="${h(v)}" style="min-width:${c.w || 90}px"></td>`;
+    };
+    const extra = kind === 'clientes' ? r => { const b = norm(r.nome), has = b && (REP.data.cadastro || []).some(x => { const a = norm(x.cliente); return a && (a === b || a.startsWith(b) || b.startsWith(a)); }); return `<td>${r.nome ? (has ? '<span class="rep-tag rep-ok">tem regra</span>' : '<span class="rep-tag rep-warn">sem regra</span>') : ''}</td>`; } : () => '';
+    const line = r => `<tr>${T.cols.map(c => cell(c, r)).join('')}${extra(r)}<td><button class="rp-btn ghost mini rep-del" title="Remover">×</button></td></tr>`;
+    const imp = { clientes: 'Trazer clientes dos relatórios e notas', pessoas: 'Trazer RCAs da base comercial', representadas: 'Adicionar representadas padrão' }[kind];
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>${T.title}</h3><p class="rep-sub">${T.sub}</p></div><span class="rp-dirty" id="rpDirty" hidden>Alterações não salvas</span></div>
+      <div class="rp-toolbar"><input class="rp-search" id="rpFilter" placeholder="Filtrar…" data-keep="1"><button class="rp-btn ghost" id="rpImport">${imp}</button><button class="rp-btn ghost" id="rpAdd">+ Novo</button><button class="rp-btn pri" id="rpSave">Salvar</button></div>
+      <div id="rpTab">${table(T.cols.map(c => ({ t: c.t })).concat(kind === 'clientes' ? [{ t: 'Divisão' }] : []).concat(['']), rows.map(line))}</div>
+      <p class="rep-note">${rows.length} registro(s). Desmarque "Ativo" para esconder das listas sem apagar.</p></div>`;
+    const tbody = qs('#rpTab tbody'), empty = tbody.querySelector('td[colspan]'); if (empty) empty.parentElement.remove();
+    const dirty = () => { const d = qs('#rpDirty'); if (d) d.hidden = false; };
+    const bind = () => { qsa('.rep-del', tbody).forEach(b => b.onclick = () => { b.closest('tr').remove(); dirty(); }); qsa('input,select', tbody).forEach(i => i.oninput = i.onchange = dirty); };
+    bind();
+    qs('#rpFilter').oninput = e => { const q = norm(e.target.value); qsa('tr', tbody).forEach(tr => { tr.hidden = q && !norm(qsa('input,select', tr).map(i => i.value).join(' ')).includes(q); }); };
+    qs('#rpAdd').onclick = () => { tbody.insertAdjacentHTML('afterbegin', line(kind === 'pessoas' ? { funcao: 'RCA', pct_padrao: 25 } : {})); bind(); dirty(); tbody.querySelector('input').focus(); };
+    qs('#rpImport').onclick = () => {
+      const have = new Set(qsa('tr', tbody).map(tr => norm((tr.querySelector(`[data-f="${T.key}"]`) || {}).value)));
+      const add = r => { if (!r[T.key] || have.has(norm(r[T.key]))) return 0; have.add(norm(r[T.key])); tbody.insertAdjacentHTML('beforeend', line(r)); return 1; };
+      let n = 0;
+      if (kind === 'clientes') {
+        const docs = new Map((REP.data.notas || []).map(x => [norm(x.cliente), x.cliente_doc]));
+        const seen = new Map(); (REP.data.linhas || []).forEach(l => { if (!seen.has(l.cliente)) seen.set(l.cliente, l.conta); }); (REP.data.notas || []).forEach(x => { if (!seen.has(x.cliente)) seen.set(x.cliente, ''); });
+        seen.forEach((conta, nome) => { const rule = (REP.data.cadastro || []).find(x => norm(x.cliente) === norm(nome)) || {}; n += add({ conta, nome, documento: docs.get(norm(nome)) || '', rca: rule.rca || '', supervisor: rule.supervisor || '' }); });
+      } else if (kind === 'pessoas') {
+        (REP.data.rcas || []).filter(r => r.active !== false).forEach(r => { n += add({ nome: r.name, funcao: 'RCA', supervisor: r.supervisor || '', pct_padrao: 25 }); });
+        Array.from(new Set((REP.data.rcas || []).map(r => r.supervisor).concat((REP.data.cadastro || []).map(r => r.supervisor)).filter(Boolean))).forEach(s => { n += add({ nome: s, funcao: 'Supervisor', pct_padrao: 5 }); });
+        (REP.data.cadastro || []).forEach(r => { n += add({ nome: r.rca, funcao: 'RCA', pct_padrao: num(r.pct_rca) || 25 }); });
+      } else {
+        [['De Heus', 1], ['Vetanco', ''], ['DeLaval', ''], ['Farenzena', ''], ['Danbred', '']].forEach(([nome, p]) => { n += add({ nome, pct_padrao: p }); });
+      }
+      bind(); if (n) dirty(); msg(n ? n + ' registro(s) adicionados. Confira e clique em Salvar.' : 'Nada novo para trazer.', n ? 'info' : 'ok');
+    };
+    qs('#rpSave').onclick = async () => {
+      const out = qsa('tr', tbody).map(tr => { const o = {}; qsa('input,select', tr).forEach(i => { o[i.dataset.f] = i.type === 'checkbox' ? (i.checked ? 'sim' : 'não') : i.value.trim(); }); T.cols.filter(c => c.type === 'num').forEach(c => { o[c.f] = o[c.f] === '' ? '' : num(String(o[c.f]).replace(',', '.')); }); return o; }).filter(o => o[T.key]);
+      const dup = out.map(o => norm(o[T.key])).find((k, i, a) => a.indexOf(k) !== i);
+      if (dup) { msg('Há nomes repetidos no cadastro: ' + dup + '. Ajuste antes de salvar.', 'warn'); return; }
+      setBusy(true, 'Salvando…'); try { await call('saveTable', { kind, rows: out }); await reload(); msg(T.title + ': cadastro salvo.', 'ok'); } catch (e) { setBusy(false); msg(e.message, 'bad'); }
     };
   }
+
+  function renderCadastro(body) {
+    const rows = (REP.data.cadastro || []).slice(), missing = missingRules();
+    const line = r => `<tr><td><input list="rpCli" data-f="cliente" value="${h(r.cliente || '')}" style="min-width:200px"></td><td><input data-f="linha" value="${h(r.linha || '*')}" style="max-width:70px"></td><td><input list="rpPessoas" data-f="rca" value="${h(r.rca || '')}" style="min-width:130px"></td><td><input class="rep-num" data-f="pct_rca" value="${r.pct_rca != null && r.pct_rca !== '' ? h(String(num(r.pct_rca)).replace('.', ',')) : '25'}"></td><td><input list="rpSup" data-f="supervisor" value="${h(r.supervisor || '')}" style="min-width:130px"></td><td><input class="rep-num" data-f="pct_supervisor" value="${r.pct_supervisor != null && r.pct_supervisor !== '' ? h(String(num(r.pct_supervisor)).replace('.', ',')) : ''}"></td><td><input data-f="observacao" value="${h(r.observacao || '')}"></td><td><button class="rp-btn ghost mini rep-del">×</button></td></tr>`;
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Regras de divisão: cliente + linha → RCA e supervisor</h3><p class="rep-sub">É o que define o repasse. <b>Linha</b> é o começo da "Categoria de venda" do relatório (SUI = suínos, RUM = ruminantes…); use <b>*</b> para todas. Uma linha específica vale no lugar do "*". Se o mesmo cliente e linha tiverem mais de um RCA, todos recebem.</p></div><span class="rp-dirty" id="rpDirty" hidden>Alterações não salvas</span></div>
+      ${missing.length ? `<div class="rep-card" style="background:#fffaf0;border-color:#f3dfb0;margin-bottom:14px"><h3>Clientes dos relatórios sem regra (${missing.length})</h3><p class="rep-sub">Clique em "Adicionar" para criar a regra. RCA, supervisor e % vêm do pré-cadastro do cliente e das pessoas, quando existirem.</p>${table(['Cliente', 'Linha', { t: 'Comissão De Heus (todos os relatórios)', n: 1 }, ''], missing.map(([k, v]) => { const [c, lin] = k.split('|'); return `<tr><td>${h(c)}</td><td>${h(lin || '—')}</td><td class="n">${brl(v)}</td><td><button class="rp-btn ghost mini rep-addmiss" data-c="${h(c)}" data-l="${h(lin || '*')}">Adicionar</button></td></tr>`; }))}<div class="rep-row" style="margin-top:8px"><button class="rp-btn ghost" id="rpAddAll">Adicionar todos (linha *)</button></div></div>` : ''}
+      <div class="rp-toolbar"><input class="rp-search" id="rpFilter" placeholder="Filtrar por cliente, RCA ou supervisor…" data-keep="1"><button class="rp-btn ghost" id="repAddCad">+ Nova regra</button><button class="rp-btn pri" id="repSaveCad">Salvar regras</button></div>
+      <div id="repCad">${table(['Cliente (como vem no relatório)', 'Linha', 'RCA', { t: '% RCA', n: 1 }, 'Supervisor', { t: '% Superv.', n: 1 }, 'Observação', ''], rows.map(line))}</div></div>`;
+    const tbody = qs('#repCad tbody'), empty = tbody.querySelector('td[colspan]'); if (empty) empty.parentElement.remove();
+    const dirty = () => { const d = qs('#rpDirty'); if (d) d.hidden = false; };
+    const bind = () => { qsa('.rep-del', tbody).forEach(b => b.onclick = () => { b.closest('tr').remove(); dirty(); }); qsa('input', tbody).forEach(i => i.oninput = dirty); }; bind();
+    const fromPre = (cliente, linha) => { const ci = clienteInfo(cliente) || {}; return { cliente, linha, rca: ci.rca || '', pct_rca: ci.rca ? pctPadrao(ci.rca, 25) : 25, supervisor: ci.supervisor || '', pct_supervisor: ci.supervisor ? pctPadrao(ci.supervisor, 5) : '' }; };
+    qs('#rpFilter').oninput = e => { const q = norm(e.target.value); qsa('tr', tbody).forEach(tr => { tr.hidden = q && !norm(qsa('input', tr).map(i => i.value).join(' ')).includes(q); }); };
+    qs('#repAddCad').onclick = () => { tbody.insertAdjacentHTML('afterbegin', line({})); bind(); dirty(); tbody.querySelector('input').focus(); };
+    qsa('.rep-addmiss', body).forEach(b => b.onclick = () => { tbody.insertAdjacentHTML('afterbegin', line(fromPre(b.dataset.c, b.dataset.l))); bind(); dirty(); b.closest('tr').remove(); const f = tbody.querySelector('[data-f=rca]'); if (f && !f.value) f.focus(); });
+    const all = qs('#rpAddAll'); if (all) all.onclick = () => { const done = new Set(); qsa('.rep-addmiss', body).forEach(b => { if (done.has(b.dataset.c)) { b.closest('tr').remove(); return; } done.add(b.dataset.c); tbody.insertAdjacentHTML('afterbegin', line(fromPre(b.dataset.c, '*'))); b.closest('tr').remove(); }); bind(); dirty(); msg('Regras adicionadas. Preencha o RCA das que ficaram em branco e clique em Salvar regras.', 'info'); };
+    // RCA escolhido puxa o % padrão do cadastro de pessoas.
+    tbody.addEventListener('change', e => { const f = e.target.dataset.f; if (f !== 'rca' && f !== 'supervisor') return; const tr = e.target.closest('tr'), p = tr.querySelector(`[data-f="pct_${f === 'rca' ? 'rca' : 'supervisor'}"]`), v = pctPadrao(e.target.value, null); if (p && v != null) p.value = String(v).replace('.', ','); });
+    qs('#repSaveCad').onclick = async () => {
+      const out = qsa('tr', tbody).map(tr => { const o = {}; qsa('input', tr).forEach(i => o[i.dataset.f] = i.value.trim()); o.pct_rca = num(String(o.pct_rca || '').replace(',', '.')); o.pct_supervisor = num(String(o.pct_supervisor || '').replace(',', '.')); o.linha = (o.linha || '*').toUpperCase(); return o; }).filter(o => o.cliente);
+      setBusy(true, 'Salvando regras…'); try { await call('saveCadastro', { rows: out }); await reload(); msg('Regras de divisão salvas.', 'ok'); } catch (e) { setBusy(false); msg(e.message, 'bad'); }
+    };
+  }
+  const R = { painel: renderPainel, conferencia: renderConc, receber: renderReceber, repasse: renderResumo, notas: renderNotas, relatorios: renderRelatorios, clientes: b => renderTable(b, 'clientes'), pessoas: b => renderTable(b, 'pessoas'), representadas: b => renderTable(b, 'representadas'), regras: renderCadastro };
 
   /* ───────── encaixe no menu inicial (sem alterar o resto do sistema) ───────── */
   const baseShow = showModules, baseOpen = openModule;
@@ -7785,7 +8080,7 @@ async function openLogMontage(id) {
   function addCard() {
     try {
       if (state.user && state.user.perfil === 'ADMIN' && !qs('#openRepresentation') && qs('.module-cards')) {
-        qs('.module-cards').insertAdjacentHTML('beforeend', `<button class="module-card admin-module" id="openRepresentation"><span class="module-card-icon">${moduleIcon('M4 7h16v12H4zM8 7V4h8v3M4 12h16M12 11v3')}</span><small>COMISSÕES DE REPRESENTAÇÃO</small><h2>Representação</h2><p>Notas da De Heus, conferência das comissões, parcelas a receber e divisão entre RCAs.</p><span class="module-card-link">Abrir Representação →</span></button>`);
+        qs('.module-cards').insertAdjacentHTML('beforeend', `<button class="module-card admin-module" id="openRepresentation"><span class="module-card-icon">${moduleIcon('M4 7h16v12H4zM8 7V4h8v3M4 12h16M12 11v3')}</span><small>COMISSÕES DE REPRESENTAÇÃO</small><h2>Representação</h2><p>Painel com gráficos, conferência da De Heus, parcelas a receber, repasse aos RCAs e cadastros.</p><span class="module-card-link">Abrir Representação →</span></button>`);
         qs('#openRepresentation').onclick = () => openModule('representation');
       }
     } catch (e) { console.warn('Representação: cartão não inserido.', e); }
@@ -7801,7 +8096,7 @@ async function openLogMontage(id) {
     document.title = 'Rebanho · Representação';
     const set = (sel, t) => { const el = qs(sel); if (el) el.textContent = t; };
     set('#pageTitle', 'Representação'); set('#pageSubtitle', 'Comissões De Heus e outras representadas'); set('#activeMenuLabel', 'Representação');
-    REP.data = null; REP.tab = 'resumo';
+    REP.data = null; REP.tab = 'painel'; REP.q = '';
     await render();
   };
 })();

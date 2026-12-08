@@ -5870,9 +5870,13 @@ const REP_SHEETS = {
   relatorios: ['ocp', 'representada', 'periodo', 'pagamento_rca', 'total_comissao', 'linhas', 'arquivo', 'enviado_em', 'enviado_por'],
   linhas: ['ocp', 'fatura', 'emissao', 'conta', 'cliente', 'valor_fatura', 'pagamento', 'vencimento', 'valor_pago', 'item', 'produto', 'categoria', 'valor_item', 'comissao', 'pct'],
   cadastro: ['cliente', 'linha', 'rca', 'pct_rca', 'supervisor', 'pct_supervisor', 'observacao'],
-  outras: ['pagamento_rca', 'pessoa', 'representada', 'valor', 'observacao']
+  outras: ['pagamento_rca', 'pessoa', 'representada', 'valor', 'observacao'],
+  clientes: ['conta', 'nome', 'documento', 'cidade', 'uf', 'rca', 'supervisor', 'observacao', 'ativo'],
+  pessoas: ['nome', 'funcao', 'supervisor', 'pct_padrao', 'observacao', 'ativo'],
+  representadas: ['nome', 'cnpj', 'pct_padrao', 'observacao', 'ativo']
 };
-const REP_TAB_NAMES = { notas: 'NOTAS', parcelas: 'PARCELAS', relatorios: 'RELATORIOS', linhas: 'LINHAS_RELATORIO', cadastro: 'CADASTRO', outras: 'OUTRAS_REPRESENTADAS' };
+const REP_PRE_CADASTROS = ['clientes', 'pessoas', 'representadas'];
+const REP_TAB_NAMES = { notas: 'NOTAS', parcelas: 'PARCELAS', relatorios: 'RELATORIOS', linhas: 'LINHAS_RELATORIO', cadastro: 'CADASTRO', outras: 'OUTRAS_REPRESENTADAS', clientes: 'CLIENTES', pessoas: 'PESSOAS', representadas: 'REPRESENTADAS' };
 
 function repSpreadsheet_() {
   const id = SCRIPT_PROPS.getProperty('REP_SPREADSHEET_ID');
@@ -6002,6 +6006,17 @@ function repApi_(user, payload) {
       const rows = (Array.isArray(payload.rows) ? payload.rows : []).slice(0, 300).map(r => ({ pagamento_rca: month, pessoa: repText_(r.pessoa, 80), representada: repText_(r.representada, 60), valor: repNum_(r.valor), observacao: repText_(r.observacao, 200) })).filter(r => r.pessoa && r.representada && r.valor);
       repWrite_(ss, 'outras', repRead_(ss, 'outras').filter(x => String(x.pagamento_rca) !== month).concat(rows));
       auditLog_(user.login, 'Representação: outras representadas salvas', month + ' · ' + rows.length + ' valores');
+      return { ok: true, rows: rows.length };
+    }
+    if (op === 'saveTable') {
+      const kind = String(payload.kind || '');
+      if (REP_PRE_CADASTROS.indexOf(kind) < 0) throw new Error('Cadastro inválido.');
+      const cols = REP_SHEETS[kind], key = cols.indexOf('nome') >= 0 ? 'nome' : cols[0];
+      const rows = (Array.isArray(payload.rows) ? payload.rows : []).slice(0, 3000).map(r => {
+        const o = {}; cols.forEach(c => { o[c] = /^pct_/.test(c) ? (r[c] === '' || r[c] == null ? '' : repPct_(r[c])) : repText_(r[c], c === 'observacao' ? 200 : 120); }); return o;
+      }).filter(r => r[key]);
+      repWrite_(ss, kind, rows);
+      auditLog_(user.login, 'Representação: cadastro de ' + kind + ' salvo', rows.length + ' linhas');
       return { ok: true, rows: rows.length };
     }
     throw new Error('Operação inválida.');
