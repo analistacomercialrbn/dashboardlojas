@@ -1477,6 +1477,38 @@ function mpDrawRanking(){
   const all=$('#mpAll');if(all)all.onclick=()=>{MP.all=!MP.all;mpDrawRanking();};
   $$('[data-mp-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.mpSort;if(MP.sort===k)MP.dir*=-1;else{MP.sort=k;MP.dir=['name','department','supplier','abc'].includes(k)?1:-1;}mpDrawRanking();});
 }
+// Gera um arquivo Excel (.xlsx) de verdade no navegador, sem bibliotecas externas.
+// sheets: [{name, widths:[...], rows:[[célula]]}] · célula: texto, número ou {v, s} (s: 1 cabeçalho, 2 dinheiro, 3 porcentagem, 4 inteiro).
+function xlsxBlob(sheets){
+  const enc=new TextEncoder(),X=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
+  const col=i=>{let n='';i++;while(i>0){const m=(i-1)%26;n=String.fromCharCode(65+m)+n;i=Math.floor((i-1)/26);}return n;};
+  const used=new Set(),sname=n=>{let b=String(n||'Planilha').replace(/[\[\]:*?\/\\]/g,' ').trim().slice(0,31)||'Planilha',x=b,k=2;while(used.has(x.toLowerCase()))x=b.slice(0,28)+' '+k++;used.add(x.toLowerCase());return x;};
+  const files={};
+  const names=sheets.map(sh=>sname(sh.name));
+  sheets.forEach((sh,si)=>{
+    const rows=sh.rows.map((r,ri)=>`<row r="${ri+1}">${r.map((c,ci)=>{const o=c!==null&&typeof c==='object'?c:{v:c};const ref=col(ci)+(ri+1),st=o.s?` s="${o.s}"`:'';
+      if(typeof o.v==='number'&&isFinite(o.v))return `<c r="${ref}"${st}><v>${o.v}</v></c>`;if(o.v==null||o.v==='')return o.s?`<c r="${ref}"${st}/>`:'';return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${X(o.v)}</t></is></c>`;}).join('')}</row>`).join('');
+    const cols=(sh.widths||[]).length?`<cols>${sh.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols>`:'';
+    files[`xl/worksheets/sheet${si+1}.xml`]=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${rows}</sheetData>${sh.rows.length>1&&sh.rows[0].length?`<autoFilter ref="A1:${col(sh.rows[0].length-1)}${sh.rows.length}"/>`:''}</worksheet>`;
+  });
+  files['[Content_Types].xml']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
+  files['_rels/.rels']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  files['xl/workbook.xml']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n,i)=>`<sheet name="${X(n)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`;
+  files['xl/_rels/workbook.xml.rels']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  files['xl/styles.xml']=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;R$&quot; #,##0.00"/><numFmt numFmtId="165" formatCode="0.0%"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1D2A68"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  // ZIP sem compressão
+  const crcT=xlsxBlob.t||(xlsxBlob.t=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})());
+  const crc=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+  const parts=[],central=[];let off=0;
+  Object.keys(files).forEach(name=>{const nb=enc.encode(name),data=enc.encode(files[name]),c=crc(data);
+    const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint32(14,c,true);lh.setUint32(18,data.length,true);lh.setUint32(22,data.length,true);lh.setUint16(26,nb.length,true);
+    parts.push(new Uint8Array(lh.buffer),nb,data);
+    const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint32(16,c,true);ch.setUint32(20,data.length,true);ch.setUint32(24,data.length,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+    central.push(new Uint8Array(ch.buffer),nb);off+=30+nb.length+data.length;});
+  const csize=central.reduce((a,b)=>a+b.length,0),end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,Object.keys(files).length,true);end.setUint16(10,Object.keys(files).length,true);end.setUint32(12,csize,true);end.setUint32(16,off,true);
+  return new Blob([...parts,...central,new Uint8Array(end.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function downloadBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 // Margem por departamento: em cada departamento, os produtos da maior para a menor margem (para posicionamento).
 function mpDrawMarginDept(){
   const ex=MP.p?.extras,host=$('#mpMarginDept');if(!ex||!host||!ex.canMargin)return;
@@ -1491,10 +1523,18 @@ function mpDrawMarginDept(){
   host.innerHTML=`<div class="ov-head"><p class="ov-k">Margem por departamento</p><p class="ov-s">em cada departamento, os produtos da maior para a menor margem (lucro ÷ faturamento) no período e filtros escolhidos · verde = acima da margem do departamento, vermelho = abaixo${missing?` · ${integer(missing)} produto(s) sem lucro informado ficaram de fora`:''}</p></div>
   <div class="mp-mdep-tools"><select id="mpMDep" aria-label="Departamento"><option value="">Todos os departamentos (${integer(list.length)})</option>${list.map(d=>`<option value="${esc(d.name)}" ${d.name===pick?'selected':''}>${esc(d.name)}</option>`).join('')}</select>
   <select id="mpMMin" aria-label="Venda mínima"><option value="0">Todos os produtos</option>${[1000,5000,10000,50000].map(v=>`<option value="${v}" ${v===minRev?'selected':''}>Só com venda a partir de ${money(v,true)}</option>`).join('')}</select>
-  <button type="button" class="btn ghost" id="mpMCopy">Copiar para o Excel</button><span class="ov-s" id="mpMMsg"></span></div>
+  <button type="button" class="btn" id="mpMXlsx">Baixar Excel</button><button type="button" class="btn ghost" id="mpMCopy">Copiar</button><span class="ov-s" id="mpMMsg"></span></div>
   ${shown.length?shown.map((d,i)=>block(d,!!pick||i===0)).join(''):'<p class="ov-s">Nenhum produto com margem no recorte.</p>'}`;
   $('#mpMDep').onchange=e=>{MP.mDep=e.target.value;mpDrawMarginDept();};
   $('#mpMMin').onchange=e=>{MP.mMin=Number(e.target.value)||0;mpDrawMarginDept();};
+  $('#mpMXlsx').onclick=()=>{
+    const head=['Posição','Código','Produto','Departamento','Fornecedor','ABC','Faturamento','Lucro','Margem','Margem do departamento','Acima/abaixo do departamento','Clientes'].map(v=>({v,s:1}));
+    const line=(d,r,i)=>[{v:i+1,s:4},String(r.code),r.name,d.name,r.supplier||'',r.abc||'',{v:Number(r.revenue)||0,s:2},{v:r.profit==null?'':Number(r.profit),s:2},{v:r.margin/100,s:3},{v:d.margin==null?'':d.margin/100,s:3},d.margin==null?'':(r.margin>=d.margin?'Acima':'Abaixo'),{v:Number(r.clients)||0,s:4}];
+    const widths=[9,12,44,22,26,6,16,15,10,12,14,10];
+    const summary={name:'Resumo',widths:[26,12,16,15,12,12,12],rows:[['Departamento','Produtos','Faturamento','Lucro','Margem','Maior margem','Menor margem'].map(v=>({v,s:1}))].concat(shown.map(d=>[d.name,{v:d.rows.length,s:4},{v:d.rev,s:2},{v:d.profit,s:2},{v:d.margin==null?'':d.margin/100,s:3},{v:d.rows.length?d.rows[0].margin/100:'',s:3},{v:d.rows.length?d.rows[d.rows.length-1].margin/100:'',s:3}]))};
+    const sheets=[summary,{name:'Todos',widths,rows:[head].concat(...shown.map(d=>d.rows.map((r,i)=>line(d,r,i))))}].concat(shown.map(d=>({name:d.name,widths,rows:[head].concat(d.rows.map((r,i)=>line(d,r,i)))})));
+    const per=[state.filters.year,state.filters.month].filter(Boolean).join('-')||'periodo';
+    downloadBlob(xlsxBlob(sheets),'margem-por-departamento-'+per+'.xlsx');const m=$('#mpMMsg');if(m)m.textContent='Arquivo baixado.';};
   $('#mpMCopy').onclick=()=>{const f=v=>v==null?'':String(Math.round(v*100)/100).replace('.',',');const rows=[['Departamento','Posição','Código','Produto','Fornecedor','ABC','Faturamento','Lucro','Margem %','Margem do departamento %','Clientes']];shown.forEach(d=>d.rows.forEach((r,i)=>rows.push([d.name,i+1,r.code,r.name,r.supplier||'',r.abc,f(r.revenue),f(r.profit),f(r.margin),f(d.margin),r.clients])));
     const t=rows.map(r=>r.join('\t')).join('\n'),m=$('#mpMMsg');(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{if(m)m.textContent='Copiado. É só colar no Excel.';},()=>{if(m)m.textContent='Não consegui copiar automaticamente.';});};
 }
