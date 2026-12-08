@@ -7892,6 +7892,8 @@ border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255
 .rep-info{background:rgba(34,211,238,.10);color:#67e8f9;border-color:rgba(34,211,238,.28)}
 .rep-nx{background:rgba(148,163,184,.10);color:#cbd5e1;border-color:rgba(148,163,184,.28)}
 .rep-table .rep-tag{white-space:normal;line-height:1.3}
+body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}body.rp-full .topbar{display:none!important}body.rp-full #content{max-width:none!important;width:100%}body.rp-full .rp{border-radius:20px}
+@media(min-width:1600px){body.rp-full .rp-layout{grid-template-columns:260px minmax(0,1fr)}body.rp-full .rp-chart{height:320px}body.rp-full .rep-scroll{max-height:72vh}}
 #repBusy:not([hidden]):before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid rgba(103,232,249,.3);border-top-color:#67e8f9;animation:rpSpin .8s linear infinite}
 @keyframes rpSpin{to{transform:rotate(360deg)}}
 .rep-msg{font-size:13px}.rep-note{font-size:12px;color:var(--mut);margin-top:6px}
@@ -8012,7 +8014,9 @@ border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255
   async function reload(sec) { REP.data = null; if (sec) REP.tab = sec; await load(); await render(); }
 
   async function render() {
-    css(); killCharts();
+    css(); killCharts(); document.body.classList.add('rp-full');
+    // Tela inteira só enquanto a Representação estiver aberta: se outra tela ocupar o conteúdo, volta ao normal.
+    if (!REP.obs && window.MutationObserver && qs('#content')) { REP.obs = new MutationObserver(() => { const on = !!qs('#rpRoot') || state.page === 'representation'; document.body.classList.toggle('rp-full', on); }); REP.obs.observe(qs('#content'), { childList: true }); }
     const c = qs('#content'); if (!c) return;
     if (!REP.data) { c.innerHTML = '<div class="panel">Carregando…</div>'; if (!(await load())) return; }
     if (!R[REP.tab]) REP.tab = 'painel';
@@ -8301,11 +8305,11 @@ border:1px solid rgba(148,163,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255
       }
     } catch (e) { console.warn('Representação: cartão não inserido.', e); }
   }
-  showModules = function () { const r = baseShow.apply(this, arguments); addCard(); return r; };
+  showModules = function () { document.body.classList.remove('rp-full'); const r = baseShow.apply(this, arguments); addCard(); return r; };
   if (state.module === 'hub') addCard();
   // Login concluído depois que o arquivo chegou também passa pelo showModules acima.
   openModule = async function (which) {
-    if (which !== 'representation') return baseOpen.apply(this, arguments);
+    if (which !== 'representation') { document.body.classList.remove('rp-full'); return baseOpen.apply(this, arguments); }
     if (!state.user || state.user.perfil !== 'ADMIN') { alert('Seu usuário não tem acesso a esta área.'); return; }
     await baseOpen.call(this, 'administration');
     state.page = 'representation';
