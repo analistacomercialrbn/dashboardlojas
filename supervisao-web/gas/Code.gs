@@ -231,7 +231,7 @@ function openOrdersData_() {
 }
 
 function refreshDataset_() {
-  const lock = LockService.getScriptLock();
+  const lock = namedLock_('comercial-base');
   if (!lock.tryLock(1000)) throw new Error('Já existe uma atualização de bases em andamento.');
   try {
     const started = Date.now();
@@ -397,13 +397,59 @@ function portfolioClients_(user) {
     .map(([code,parent,name])=>[code,parent,name])};
 }
 
+// ── Filas de gravação separadas por assunto ──
+// O Google tem um único "cadeado" por script. Antes, qualquer gravação (vendas, SAC, formação, usuários,
+// Representação...) esperava todas as outras — e a sincronização das vendas segura o cadeado por minutos.
+// Agora cada assunto tem a sua fila: o cadeado do Google é usado só por instantes para "pegar a vez",
+// e a vez fica guardada nas propriedades do script, com validade, para nunca ficar presa.
+// Assuntos que gravam nos mesmos dados continuam na mesma fila.
+const NAMED_LOCK_TTL_MS = 6.5 * 60 * 1000;
+const NAMED_LOCK_HELD = {};
+function namedLock_(name) {
+  const key = 'LOCK_Q_' + name, props = PropertiesService.getScriptProperties();
+  let mine = false;
+  const grab = () => {
+    const guard = LockService.getScriptLock();
+    if (!guard.tryLock(3000)) return false;
+    try {
+      const now = Date.now(), held = NAMED_LOCK_HELD[name];
+      if (held) { held.count++; mine = true; return true; }        // mesma execução: pode entrar de novo
+      const cur = String(props.getProperty(key) || '').split('|');
+      if (cur[0] && Number(cur[1]) > now) return false;              // outra execução está com a vez
+      const token = Utilities.getUuid();
+      props.setProperty(key, token + '|' + (now + NAMED_LOCK_TTL_MS));
+      NAMED_LOCK_HELD[name] = { token, count: 1 }; mine = true; return true;
+    } finally { guard.releaseLock(); }
+  };
+  return {
+    tryLock(ms) {
+      const end = Date.now() + Math.max(0, Number(ms) || 0);
+      for (;;) {
+        if (grab()) return true;
+        if (Date.now() >= end) return false;
+        Utilities.sleep(Math.min(300, Math.max(50, end - Date.now())));
+      }
+    },
+    releaseLock() {
+      if (!mine) return; mine = false;
+      const held = NAMED_LOCK_HELD[name]; if (!held) return;
+      if (--held.count > 0) return;
+      delete NAMED_LOCK_HELD[name];
+      const guard = LockService.getScriptLock();
+      if (!guard.tryLock(5000)) return;                              // a validade libera a vez sozinha
+      try { const cur = String(props.getProperty(key) || '').split('|'); if (cur[0] === held.token) props.deleteProperty(key); }
+      finally { guard.releaseLock(); }
+    }
+  };
+}
+
 // ── Segurança: limites, registro de ações e mensagens de erro ──
 // O registro guarda só quem fez, o quê e quando (sem dados de vendas), nas propriedades do script.
 const SECURITY = {maxPayload: 2000000, maxLogisticsPayload: 30000000, globalFailSlow: 40, globalFailBlock: 120, auditMax: 200};
 
 function auditLog_(by, action, detail) {
   try {
-    const lock = LockService.getScriptLock();
+    const lock = namedLock_('auditoria');
     if (!lock.tryLock(3000)) return;
     try {
       const list = rbnLoadState_('DASH_AUDIT') || [];
@@ -685,7 +731,7 @@ function changeTemporaryDashboardPassword_(token, payload) {
   const salt = Utilities.getUuid().replace(/-/g, '');
   const passwordBytes = Uint8Array.from(Utilities.newBlob(password).getBytes());
   const hash = bytesHex_(Array.from(centralPasswordCrypto_.pbkdf2(passwordBytes, Uint8Array.from(hexBytes_(salt)), 100000, 32)));
-  const lock = LockService.getScriptLock();
+  const lock = namedLock_('usuarios');
   if (!lock.tryLock(5000)) throw new Error('Aguarde a atualização em andamento e tente salvar novamente.');
   try {
     const current = passwordChangeSession_(token);
@@ -703,7 +749,7 @@ function changeTemporaryDashboardPassword_(token, payload) {
 
 // Senhas no formato antigo (sha256 sem sal) viram PBKDF2 no próximo login certo. Não muda a senha nem derruba sessões.
 function upgradeLegacyPassword_(login, password) {
-  const lock = LockService.getScriptLock();
+  const lock = namedLock_('usuarios');
   if (!lock.tryLock(5000)) return false;
   try {
     const current = loadUsers_()[login];
@@ -1320,7 +1366,7 @@ function rbnMesmaLinha_(a,b) {
 
 function sincronizarVendasRbn_() {
   var cfg = rbnConfig_();
-  var lock = LockService.getScriptLock();
+  var lock = namedLock_('comercial-base');
   if (!lock.tryLock(1000)) return {ok:false, motivo:'Outra rotina da Supervisão está em execução.'};
   var job = null;
   try {
@@ -1479,7 +1525,7 @@ function atualizarCacheVendasRbn_() {
 
 
 function atualizarMetasCacheRbn_() {
-  const lock = LockService.getScriptLock();
+  const lock = namedLock_('comercial-base');
   if (!lock.tryLock(1000)) throw new Error('Outra rotina está usando o cache.');
   try {
     const goals = readAuxiliary_().goals.filter(g => g.monthKey === '2026-10')
@@ -1621,7 +1667,7 @@ function refreshOpenOrdersCache_(providedAux, targetName, deferPublish) {
 }
 
 function refreshDataset_() {
-  const lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw new Error('Já existe uma atualização de bases em andamento.');
+  const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))throw new Error('Já existe uma atualização de bases em andamento.');
   const started=Date.now(),props=PropertiesService.getScriptProperties();
   try {
     const aux=readAuxiliary_(),cache=SpreadsheetApp.openById(CFG.cacheSpreadsheetId),previousInfo=datasetInfo_(),fromMonth=previousMonthKey_(new Date());
@@ -1659,7 +1705,7 @@ function sourceSignature_() {
 }
 
 function automaticRefreshDataset_() {
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return { ok: true, skipped: true, reason: 'Atualização já em andamento.' };
+  const lock = namedLock_('comercial-base'); if (!lock.tryLock(1000)) return { ok: true, skipped: true, reason: 'Atualização já em andamento.' };
   try {
     const props = PropertiesService.getScriptProperties(), signature = sourceSignature_();
     if (props.getProperty('AUTO_REFRESH_SOURCE_SIGNATURE') === signature && datasetInfo_().exists) return { ok: true, skipped: true, reason: 'As planilhas de origem não mudaram.' };
@@ -1739,7 +1785,7 @@ function rbnAtualizarDatasPedidos_(ss) {
 }
 
 function inicializarDatasPedidosRbn_(){
-  const lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw new Error('Outra rotina em execução.');
+  const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))throw new Error('Outra rotina em execução.');
   try{const result=rbnAtualizarDatasPedidos_(SpreadsheetApp.openById(CFG.salesSpreadsheetId));PropertiesService.getScriptProperties().setProperty('VENDAS_RBN_CACHE_PENDENTE','1');console.log(JSON.stringify(result));return result;}finally{lock.releaseLock();}
 }
 
@@ -1776,7 +1822,7 @@ function rbnHistoryRuns_(rows,fromMonth) {
 }
 
 function refreshDataset_(){
-  const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return {ok:true,pending:true,message:'Atualização em andamento.'};
+  const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))return {ok:true,pending:true,message:'Atualização em andamento.'};
   const p=PropertiesService.getScriptProperties(),started=Date.now();
   try{
     if(rbnLoadState_('RBN_SALES_JOB')){rbnScheduleContinuation_();return {ok:true,pending:true,message:'Sincronizando vendas antes do cache.'};}
@@ -1809,7 +1855,7 @@ function rbnPeriods_(inicio,fim){const result=[];let cursor=inicio;while(cursor<
 
 function sincronizarVendasRbn_(){
   const started=Date.now();
-  const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return {ok:true,pending:true};const p=PropertiesService.getScriptProperties();let st=null;
+  const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))return {ok:true,pending:true};const p=PropertiesService.getScriptProperties();let st=null;
   try{
     // Antes: esperava a atualização do painel terminar, e o painel esperava as vendas — as duas ficavam presas.
     // Agora as vendas têm prioridade: a cópia do painel pela metade (aba alternativa) é descartada e refeita no fim.
@@ -1829,7 +1875,7 @@ function sincronizarVendasRbn_(){
   }catch(e){rbnStatus_('Falha na sincronização',e);if(st&&!st.failed){st.errors=Number(st.errors||0)+1;if(st.errors>=3)st.failed=String(e).slice(0,500);rbnSaveState_('RBN_SALES_JOB',st);if(!st.failed)rbnScheduleContinuation_();}throw e;}finally{lock.releaseLock();}
 }
 
-function sincronizarMetasRbn_(){const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return {ok:true,pending:true};try{const p=PropertiesService.getScriptProperties(),data=rbnApi_(rbnConfig_(),'acao=metas');if(!Array.isArray(data.metas)||!data.signature)throw new Error('Exportação de metas inválida.');if(p.getProperty('RBN_GOALS_SIGNATURE')===data.signature)return {ok:true,changed:false};const incoming=data.metas,keys=new Set(),months=new Set();const rows=incoming.map(v=>{const mes=String(v.mes),rca=Number(v.cod_rca),department=String(v.departamento||''),value=Number(v.meta),key=mes+'|'+rca+'|'+department;if(!/^20\d\d-\d\d$/.test(mes)||!Number.isFinite(rca)||!department||!Number.isFinite(value)||value<0||keys.has(key))throw new Error('Meta inválida ou duplicada.');keys.add(key);months.add(mes);return [mes,rca,department,value];});if(!rows.length)return {ok:true,changed:false};const sheet=SpreadsheetApp.openById(CFG.auxiliarySpreadsheetId).getSheetByName('METAS'),old=sheet.getDataRange().getValues();if(old[0].slice(0,4).join('|')!=='MES|COD_RCA|DEPARTAMENTO|META')throw new Error('Cabeçalho de metas divergente.');const output=old.slice(1).filter(v=>v[0]&&!months.has(v[0] instanceof Date?Utilities.formatDate(v[0],sheet.getParent().getSpreadsheetTimeZone(),'yyyy-MM'):String(v[0]))).map(v=>[v[0] instanceof Date?Utilities.formatDate(v[0],sheet.getParent().getSpreadsheetTimeZone(),'yyyy-MM'):v[0],v[1],v[2],v[3]]).concat(rows);sheet.getRange(2,1,output.length,1).setNumberFormat('@');sheet.getRange(2,1,output.length,4).setValues(output);if(old.length>output.length+1)sheet.getRange(output.length+2,1,old.length-output.length-1,4).clearContent();SpreadsheetApp.flush();p.setProperties({RBN_GOALS_SIGNATURE:data.signature,RBN_GOALS_UPDATED_AT:new Date().toISOString(),VENDAS_RBN_CACHE_PENDENTE:'1'},false);rbnScheduleContinuation_();return {ok:true,changed:true,rows:rows.length};}finally{lock.releaseLock();}}
+function sincronizarMetasRbn_(){const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))return {ok:true,pending:true};try{const p=PropertiesService.getScriptProperties(),data=rbnApi_(rbnConfig_(),'acao=metas');if(!Array.isArray(data.metas)||!data.signature)throw new Error('Exportação de metas inválida.');if(p.getProperty('RBN_GOALS_SIGNATURE')===data.signature)return {ok:true,changed:false};const incoming=data.metas,keys=new Set(),months=new Set();const rows=incoming.map(v=>{const mes=String(v.mes),rca=Number(v.cod_rca),department=String(v.departamento||''),value=Number(v.meta),key=mes+'|'+rca+'|'+department;if(!/^20\d\d-\d\d$/.test(mes)||!Number.isFinite(rca)||!department||!Number.isFinite(value)||value<0||keys.has(key))throw new Error('Meta inválida ou duplicada.');keys.add(key);months.add(mes);return [mes,rca,department,value];});if(!rows.length)return {ok:true,changed:false};const sheet=SpreadsheetApp.openById(CFG.auxiliarySpreadsheetId).getSheetByName('METAS'),old=sheet.getDataRange().getValues();if(old[0].slice(0,4).join('|')!=='MES|COD_RCA|DEPARTAMENTO|META')throw new Error('Cabeçalho de metas divergente.');const output=old.slice(1).filter(v=>v[0]&&!months.has(v[0] instanceof Date?Utilities.formatDate(v[0],sheet.getParent().getSpreadsheetTimeZone(),'yyyy-MM'):String(v[0]))).map(v=>[v[0] instanceof Date?Utilities.formatDate(v[0],sheet.getParent().getSpreadsheetTimeZone(),'yyyy-MM'):v[0],v[1],v[2],v[3]]).concat(rows);sheet.getRange(2,1,output.length,1).setNumberFormat('@');sheet.getRange(2,1,output.length,4).setValues(output);if(old.length>output.length+1)sheet.getRange(output.length+2,1,old.length-output.length-1,4).clearContent();SpreadsheetApp.flush();p.setProperties({RBN_GOALS_SIGNATURE:data.signature,RBN_GOALS_UPDATED_AT:new Date().toISOString(),VENDAS_RBN_CACHE_PENDENTE:'1'},false);rbnScheduleContinuation_();return {ok:true,changed:true,rows:rows.length};}finally{lock.releaseLock();}}
 
 function continuarAtualizacaoRbn_(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='continuarAtualizacaoRbn').forEach(t=>ScriptApp.deleteTrigger(t));if(rbnLoadState_('RBN_SALES_JOB'))return sincronizarVendasRbn_();if(rbnLoadState_('RBN_CACHE_JOB')||PropertiesService.getScriptProperties().getProperty('VENDAS_RBN_CACHE_PENDENTE')==='1')return atualizarCacheVendasRbn_();return {ok:true};}
 
@@ -1872,7 +1918,7 @@ function manageUsers_(actor,payload){
  if(payload.issueTemporaryPassword){
   const input=payload.issueTemporaryPassword,login=String(input.login||'').trim().toLowerCase();
   if(login===actor.login)throw new Error('Peça a outro administrador para gerar sua senha provisória.');
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('usuarios');
   if(!lock.tryLock(5000))throw new Error('Aguarde a atualização em andamento e tente novamente.');
   try{
    const users=loadUsers_();
@@ -1890,7 +1936,7 @@ function manageUsers_(actor,payload){
   if(!/^[a-z0-9][a-z0-9._@-]{2,99}$/.test(login))throw new Error('Login: use de 3 a 100 caracteres, sem espaços.');
   const perfil=String(input.perfil||'').toUpperCase();
   if(['ADMIN','DIRETOR','GERENTE','SUPERVISOR','RCA','SAC','INTERNO',FORMATION_ROLE].indexOf(perfil)<0)throw new Error('Perfil inválido.');
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('usuarios');
   if(!lock.tryLock(5000))throw new Error('Aguarde a atualização em andamento e tente salvar novamente.');
   try{
    const users=loadUsers_();
@@ -2065,7 +2111,7 @@ function biLayoutApi_(user,payload){
  const p=PropertiesService.getScriptProperties(),read=k=>rbnLoadState_(k),published=read('DASH_BI_PUBLISHED')||{revision:0,config:biDefault_()},admin=user.perfil==='ADMIN';
  if(!payload.action||payload.action==='read')return {ok:true,revision:published.revision,published:published.config,draft:admin?(read('DASH_BI_DRAFT')||published.config):null,versions:admin?(read('DASH_BI_VERSIONS')||[]).map(v=>({revision:v.revision,at:v.at,by:v.by})):[]};
  if(!admin)throw new Error('Apenas administradores podem alterar layouts e regras.');
- const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw new Error('Outra gravação está em andamento. Tente novamente.');
+ const lock=namedLock_('bi');if(!lock.tryLock(5000))throw new Error('Outra gravação está em andamento. Tente novamente.');
  try{
  const current=read('DASH_BI_PUBLISHED')||{revision:0,config:biDefault_()};
  if(Number(payload.revision)!==current.revision)throw new Error('Outro administrador publicou alterações. Reabra as configurações antes de salvar.');
@@ -2081,7 +2127,7 @@ function biLayoutApi_(user,payload){
 // Não apaga nenhuma venda nem linha de planilha.
 function syncUnlock_(user){
  if(user.perfil!=='ADMIN')throw new Error('Somente o administrador pode destravar a atualização.');
- const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Uma atualização está rodando agora. Espere alguns minutos e consulte o diagnóstico.');
+ const lock=namedLock_('comercial-base');if(!lock.tryLock(10000))throw new Error('Uma atualização está rodando agora. Espere alguns minutos e consulte o diagnóstico.');
  try{
   const p=PropertiesService.getScriptProperties(),st=rbnLoadState_('RBN_SALES_JOB'),hadCache=!!rbnLoadState_('RBN_CACHE_JOB');
   if(st){st.errors=0;delete st.failed;rbnSaveState_('RBN_SALES_JOB',st);}
@@ -2213,7 +2259,7 @@ function driverPayrollRules_(user){
 function driverPayrollSave_(user,p){
   driverPayrollAccess_(user,true);
   const rules=driverPayrollValidate_(p.rules),props=PropertiesService.getScriptProperties();
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('logistica-motoristas');
   if(!lock.tryLock(3000))throw new Error('Outra configuração está sendo salva. Tente novamente em instantes.');
   try{
     const previous=props.getProperty('LOG_DRIVER_BONUS_RULES')||'';
@@ -2316,7 +2362,7 @@ function transportEditLegacy_(user,p,id){
  if(!platformAccess_(user).editTransport)throw new Error('Somente o SAC autorizado pode preencher os campos manuais.');
  const sh=SpreadsheetApp.openById(id).getSheetByName('ACOMPANHAMENTO');if(!sh)throw new Error('Aba de acompanhamento ausente.');
  const key=String(p.key||'');if(!key||key.length>200)throw new Error('Identificador da nota inválido.');
- const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente.');
+ const lock=namedLock_('logistica-sac');if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente.');
  try{
   const identities=sh.getRange(2,1,Math.max(1,sh.getLastRow()-1),7).getDisplayValues();
   const hits=identities.flatMap((cells,i)=>transportRowKey_(cells)===key?[i+2]:[]);
@@ -2391,7 +2437,7 @@ function transportBatchLegacy_(user,p,id){
  if(!platformAccess_(user).editTransport)throw new Error('Somente o SAC autorizado pode preencher os campos manuais.');
  if(p.kind!=='transport')throw new Error('Fonte de edição inválida.');
  if(!Array.isArray(p.keys)||!p.keys.length||p.keys.length>500||p.keys.some(k=>typeof k!=='string'||!k||k.length>200)||new Set(p.keys).size!==p.keys.length)throw new Error('Selecione de 1 a 500 notas distintas.');
- const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente.');
+ const lock=namedLock_('logistica-sac');if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente.');
  let wrote=false;
  try{
   const sh=SpreadsheetApp.openById(id).getSheetByName('ACOMPANHAMENTO');if(!sh)throw new Error('Aba de acompanhamento ausente.');
@@ -2492,7 +2538,7 @@ function deliveryApi_(user,p,id,batch){
  const keys=batch?p.keys:[p.key],read=p.action===(batch?'batchRead':'editRead');
  if(![batch?'batchRead':'editRead',batch?'batchSave':'editSave'].includes(p.action))throw new Error('Ação inválida.');
  if(!Array.isArray(keys)||!keys.length||keys.length>500||keys.some(k=>typeof k!=='string'||!k||k.length>200)||new Set(keys).size!==keys.length)throw new Error('Selecione de 1 a 500 notas distintas.');
- const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente.');
+ const lock=namedLock_('logistica-sac');if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente.');
  let wrote=false;const started=Date.now();
  try{
   const sh=SpreadsheetApp.openById(id).getSheetByName('ACOMPANHAMENTO');if(!sh||sh.getLastRow()<2)throw new Error('Acompanhamento sem notas.');
@@ -2573,7 +2619,7 @@ function formExpAux_(journalOnly=false){
 }
 
 function formExpInitialize_(){
- const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Outra rotina está em andamento.');
+ const lock=namedLock_('logistica-formacao');if(!lock.tryLock(10000))throw new Error('Outra rotina está em andamento.');
  try{const p=PropertiesService.getScriptProperties();if(p.getProperty('FORM_EXP_AUX_ID'))return {id:formExpAux_().getId(),existing:true};const ss=SpreadsheetApp.create('Central Rebanho — Formação Experimental — TESTE');const first=ss.getSheets()[0];let index=0;for(const [name,headers]of Object.entries(FORM_EXP_SCHEMA)){const sh=index++===0?first.setName(name):ss.insertSheet(name);sh.getRange(1,1,1,headers.length).setValues([headers]);sh.setFrozenRows(1);sh.getRange(1,1,1,headers.length).setBackground('#a95018').setFontColor('#ffffff').setFontWeight('bold');sh.autoResizeColumns(1,headers.length);}ss.setSpreadsheetTimeZone('America/Fortaleza');p.setProperty('FORM_EXP_AUX_ID',ss.getId());return {id:ss.getId(),existing:false};}finally{lock.releaseLock();}
 }
 
@@ -2684,7 +2730,7 @@ function formExpMaterialize_(ss,st){
 
 function formationExperimentalApi_(user,p){
  if(p.action&&p.action!=='read')formExpAccess_(user,'edit');
- formExpAccess_(user);const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('Outra rotina está em andamento. Aguarde e tente novamente.');
+ formExpAccess_(user);const lock=namedLock_('logistica-formacao');if(!lock.tryLock(10000))throw new Error('Outra rotina está em andamento. Aguarde e tente novamente.');
  try{
   const ss=formExpAux_(),st=formExpState_(ss),sources=formExpSources_(user),commercial=formExpCommercial_(Object.keys(st.links),p.action==='save'||p.force===true),view=formExpView_(st,sources,commercial,user);
   if(p.action==='read'||!p.action)return {ok:true,...view,experimental:true};
@@ -3241,7 +3287,7 @@ function formationDirectApi_(user,p) {
   const catalog=formDirectReadCatalog_(sourceState,false,checked);
   formDirectGuard_(sourceState);
   timing.mark('origem');
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('logistica-formacao');
   const locked=lock.tryLock(12000);
   timing.mark('fila');
   if(!locked){
@@ -3763,7 +3809,7 @@ function formFleetApi_(user, p) {
       }
     }
     timing.mark('origem');
-    const lock=LockService.getScriptLock();
+    const lock=namedLock_('logistica-formacao');
     if(!lock.tryLock(3000))throw new Error('Outra gravação está em andamento. Seus dados foram mantidos. Tente novamente em instantes.');
     timing.mark('fila');
     let st, projectionWarning, routeEdited=false;
@@ -4103,7 +4149,7 @@ function centralCommercialPage_(user, payload) {
 function iniciarOperacaoRealRebanho_() {
   const owner=Session.getEffectiveUser().getEmail();
   if(!owner||Session.getActiveUser().getEmail()!==owner)throw new Error('Execute com a conta responsável pelo projeto.');
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('logistica-formacao');
   if(!lock.tryLock(10000))throw new Error('Outra gravação está em andamento.');
   try {
     const ss=formExpAux_(true),st=formExpState_(ss);
@@ -4259,7 +4305,7 @@ function formProjectionRecover_() {
   const props=PropertiesService.getScriptProperties(), id=props.getProperty('FORM_EXP_AUX_ID');
   const workflowKey='FORM_WORKFLOW_V3_'+id;
   if (!id || (!props.getProperty('FORM_PROJECTION_PENDING_'+id) && props.getProperty(workflowKey))) return;
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('logistica-formacao');
   if (!lock.tryLock(500)) return;
   try {
     const ss=formExpAux_(true), marker=formProjectionMarker_(ss);
@@ -4599,7 +4645,7 @@ function sacImportApi_(user,p,id) {
   const expected=previewKey?cache.get(previewKey):null;
   if(apply&&!expected)throw new Error('A prévia expirou. Analise o arquivo novamente.');
   // A prévia só consulta a planilha. A confirmação recalcula a conciliação sob o lock.
-  const lock=apply?LockService.getScriptLock():null;
+  const lock=apply?namedLock_('logistica-sac'):null;
   if(lock&&!lock.tryLock(10000))throw new Error('Outra gravação está em andamento. Tente novamente em instantes.');
   let attempted=false;
   try{
@@ -4723,7 +4769,7 @@ function transportCategoryAdd_(user,p,id) {
     throw new Error('Informe um nome de categoria válido, com até 80 caracteres.');
   }
   const name=input.replace(/\s+/g,' '), props=PropertiesService.getScriptProperties(), key=transportCategoryKey_(id);
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('logistica-sac');
   if(!lock.tryLock(3000))throw new Error('Outra gravação está em andamento. Tente novamente em instantes.');
   try{
     const options=transportCategories_(props,key);
@@ -4946,7 +4992,7 @@ function centralTransportEdit_(user, p, id, batch) {
   if(!Array.isArray(keys)||!keys.length||keys.length>500||keys.some(k=>typeof k!=='string'||!k||k.length>200)||new Set(keys).size!==keys.length){
     throw new Error('Selecione de 1 a 500 notas distintas.');
   }
-  const timing=centralTiming_('sac.'+p.action), lock=read?null:LockService.getScriptLock();
+  const timing=centralTiming_('sac.'+p.action), lock=read?null:namedLock_('logistica-sac');
   let status='erro',locked=false,attempted=false;
   try{
     const changes=read?null:transportEditChanges_(p,batch);
@@ -5192,7 +5238,7 @@ function agendaSave_(user,p,operationsId) {
     montageId:''};
   // Leitura da programação legada fora da seção de gravação.
   const legacy=id.startsWith('leg_')?agendaLegacy_(user,operationsId).find(x=>x.id===id):null;
-  const lock=LockService.getScriptLock();
+  const lock=namedLock_('logistica-formacao');
   if(!lock.tryLock(3000))throw new Error('Outra gravação está em andamento. Tente novamente.');
   let saved;
   try{
@@ -5877,7 +5923,7 @@ function repApi_(user, payload) {
     Object.keys(REP_SHEETS).forEach(k => { out[k] = repRead_(ss, k); });
     return out;
   }
-  const lock = LockService.getScriptLock();
+  const lock = namedLock_('representacao');
   if (!lock.tryLock(20000)) throw new Error('Outra gravação está em andamento. Tente de novo em instantes.');
   try {
     if (op === 'saveNotes') {
