@@ -1884,7 +1884,7 @@ const concurrency=4;
     pages.sort((a,b)=>a.offset-b.offset).forEach(page=>consume(page.records));
     postStage('Dados recebidos: '+Math.min(received,expected).toLocaleString('pt-BR')+' de '+expected.toLocaleString('pt-BR')+' registros',30+Math.min(60,received/Math.max(expected,1)*60));
   }
-  if(ranges)return;
+  if(ranges){PENDING_OPEN_ORDERS=pendingOpenOrders;return;}
   if(!SALES.length)throw new Error('A base preparada não contém vendas fechadas.');
   if(SALES.length!==Number(SERVER_INFO.salesCount))throw new Error('O cache chegou incompleto ('+SALES.length.toLocaleString('pt-BR')+' vendas). Clique em “Atualizar bases” e tente novamente.');
   RCA_BY_CODE=new Map(RCAS.map(r=>[r.code,r]));
@@ -1900,6 +1900,7 @@ async function fetchOpenOrders(result=undefined){
   });
 }
 // Atualização leve: guarda no navegador os meses antigos (que não mudam) e baixa só cadastros e meses recentes.
+let PENDING_OPEN_ORDERS=null;
 async function fetchIncremental(cached,info){
   const L=info?.layout;if(!L||!cached?.sales?.length||!L.fromMonth)return false;
   const from=String(L.fromMonth),history=cached.sales.filter(s=>s.monthKey<from);
@@ -1913,6 +1914,9 @@ async function fetchIncremental(cached,info){
   if(SALES.length!==Number(info.salesCount))return false;
   RCA_BY_CODE=new Map(RCAS.map(r=>[r.code,r]));
   for(const sale of SALES){const r=RCA_BY_CODE.get(sale.rca)||{};sale.rcaName=r.name||String(sale.rca??'');sale.supervisor=r.supervisor||'';}
+  // Antes os pedidos em aberto ficavam vazios nesta atualização leve.
+  const pend=PENDING_OPEN_ORDERS;PENDING_OPEN_ORDERS=null;
+  try{await fetchOpenOrders((await pend)||undefined);}catch(error){console.warn('Carteira de pedidos em aberto indisponível.',error);}
   return true;
 }
 async function init(){
@@ -1922,7 +1926,9 @@ async function init(){
       postStage('Abrindo base local…',4);
       const cached=await loadLocalCache();
       if(!PREFER_FRESH&&cached?.sales?.length&&cached?.serverUpdatedAt){
-        restoreLocalCache(cached);READY_FROM_LOCAL=true;emitReady();return;
+        restoreLocalCache(cached);READY_FROM_LOCAL=true;
+        if(!OPEN_ORDERS.length){try{await fetchOpenOrders();if(OPEN_ORDERS.length)saveLocalCache();}catch{}}
+        emitReady();return;
       }
       postStage('Conferindo atualização do servidor…',6);
       try{info=await fetchServerDatasetInfo();}
