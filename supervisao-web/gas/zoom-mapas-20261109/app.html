@@ -817,6 +817,7 @@ body[data-module=commercial] #lastBaseUpdate{display:inline-block!important;marg
 body[data-module=commercial] .topbar-right{gap:8px}
 body[data-module=commercial] .period-chip{font-size:11px;padding:7px 11px;border-radius:8px}
 body[data-module=commercial] .refresh-btn{font-size:12px;min-height:34px;padding:7px 12px;border-radius:9px}
+.btn.icon-btn,body[data-module] .btn.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;min-height:38px;padding:0;border-radius:10px;flex:none}.btn.icon-btn svg,body[data-module] .btn.icon-btn svg{display:block;width:19px;height:19px;flex:none}#refreshData.busy svg{animation:icoSpin 1s linear infinite}.btn.icon-btn.busy:not(#refreshData) svg{animation:icoPulse 1s ease-in-out infinite}@keyframes icoPulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.btn.icon-btn.busy svg{animation:none}}@keyframes icoSpin{to{transform:rotate(360deg)}}
 /* Filtros: uma linha só, campos menores */
 body[data-module=commercial] .filterbar{padding:10px 14px!important;border-radius:12px!important;box-shadow:none!important;border:1px solid var(--cl-line)!important;margin-bottom:16px!important;background:#fff}
 body[data-module=commercial] .filterbar-top{gap:10px!important;min-height:0!important;padding:0!important;align-items:flex-end}
@@ -1586,7 +1587,7 @@ body.ov-exporting .cd-map .leaflet-control-container{display:none}.cd-owner-tabl
         </div>
         <div class="topbar-right">
           <div id="periodChip" class="period-chip"></div>
-          <button id="refreshData" class="btn refresh-btn" type="button" title="Atualizar bases"><span aria-hidden="true">↻</span> Atualizar bases</button>
+          <button id="refreshData" class="btn refresh-btn icon-btn" type="button" title="Atualizar bases" aria-label="Atualizar bases"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
         </div>
       </header>
 
@@ -3318,6 +3319,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@d40839bfe9cd5b22a7a2165c477d732655c2e38b/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-Z6vsVU0W0XM852N5/syWcYsXOpUAyyWnk5s/wL56ger8QP9FXtrOepgYa4GwmO6D" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@4db63458e3f7f913c4cd3be34060923e471e7c37/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-zA1zDMurw550kbkZsjNH2A63RC1bfnlJn1ZuE07BeIqOrybTHlcZrc6KX5CYB4/X" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
