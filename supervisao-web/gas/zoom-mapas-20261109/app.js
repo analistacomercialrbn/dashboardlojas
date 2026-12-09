@@ -283,6 +283,7 @@ function bindShell(){
 function setStatus(text,show=true){
   if(show&&state.module&&state.module!=='commercial')return;
   $('#dataStatusText').textContent=text;
+  $('#refreshData')?.classList.toggle('busy',!!show&&!!state.loadingData);
   $('#dataStatus').classList.toggle('hidden',!show);
 }
 function createInlineDataEngine(source){
@@ -324,9 +325,12 @@ function initData(force=false,{preserveFilters=false,background=false,preferFres
     const m=e.data||{};
     if(m.type==='serverRequest'){
       const activeWorker=myWorker||state.worker;
-      let settled=false;
+      let settled=false,warned=false;
+      // Se o aviso de demora apareceu, some quando a resposta chega (antes ficava na tela mesmo depois de carregado).
+      const clearWarning=()=>{if(warned&&!state.loadingData&&$('#dataStatusText')?.textContent===warned)setStatus('',false);};
       const warningTimer=setTimeout(()=>{
         if(settled||background)return;
+        warned=m.action==='refresh'?'A atualização ainda está em andamento. Pode levar alguns minutos; mantenha esta tela aberta e evite clicar novamente.':'O Apps Script ainda está processando a solicitação. Mantenha esta tela aberta.';
         setStatus(m.action==='refresh'
           ?'A atualização ainda está em andamento. Pode levar alguns minutos; mantenha esta tela aberta e evite clicar novamente.'
           :'O Apps Script ainda está processando a solicitação. Mantenha esta tela aberta.',true);
@@ -336,8 +340,8 @@ function initData(force=false,{preserveFilters=false,background=false,preferFres
         activeWorker?.postMessage({type:'serverResponse',requestId:m.requestId,error:'O Apps Script não concluiu a solicitação em 5 minutos e 30 segundos. A atualização pode ainda estar em execução; aguarde antes de tentar novamente.'});
       },330000);
       api('/api/'+m.action,{method:'POST',body:JSON.stringify(m.payload||{})})
-        .then(data=>{if(settled)return;settled=true;clearTimeout(timeout);clearTimeout(warningTimer);activeWorker?.postMessage({type:'serverResponse',requestId:m.requestId,data});})
-        .catch(error=>{if(settled)return;settled=true;clearTimeout(timeout);clearTimeout(warningTimer);activeWorker?.postMessage({type:'serverResponse',requestId:m.requestId,error:error?.message||String(error)});});
+        .then(data=>{if(settled)return;settled=true;clearTimeout(timeout);clearTimeout(warningTimer);clearWarning();activeWorker?.postMessage({type:'serverResponse',requestId:m.requestId,data});})
+        .catch(error=>{if(settled)return;settled=true;clearTimeout(timeout);clearTimeout(warningTimer);clearWarning();activeWorker?.postMessage({type:'serverResponse',requestId:m.requestId,error:error?.message||String(error)});});
       return;
     }
     if(m.type==='stage'){if(!background)setStatus(m.text,true);}
@@ -1007,7 +1011,7 @@ function ovMonthReady(){return /^20\d{2}$/.test(String(state.filters.year))&&/^(
 function ovEnsureTopTools(){
   const right=$('.topbar-right');if(!right||$('#ovTopTools'))return;
   right.insertAdjacentHTML('afterbegin',`<div id="ovTopTools" class="ov-only ov-top-tools"><span id="ovBaseStatus" class="ov-base-status ov-noprint"></span><span id="ovCutoff" class="ov-cutoff">Corte dos dados: <b>—</b></span><label id="ovMarginToggle" class="ov-margin-toggle ov-noprint" hidden><input type="checkbox" id="companyShowMargin"> Mostrar margem</label><label id="projOpenToggle" class="ov-margin-toggle proj-open-toggle ov-noprint" title="Ligada: projeção = faturado no mês + 95% de todos os pedidos em aberto (inclusive bloqueados), pela conversão histórica da carteira. Desligada: ritmo de dias úteis."><input type="checkbox" id="projOpenBox"> Projeção com pedidos em aberto</label></div>`);
-  right.insertAdjacentHTML('beforeend',`<button type="button" class="btn ov-only ov-noprint" id="ovCopy">Copiar imagem</button><button type="button" class="btn primary ov-only ov-noprint" id="ovDownload">Baixar imagem</button>`);
+  right.insertAdjacentHTML('beforeend',`<button type="button" class="btn icon-btn ov-only ov-noprint" id="ovCopy" title="Copiar imagem" aria-label="Copiar imagem"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button><button type="button" class="btn primary icon-btn ov-only ov-noprint" id="ovDownload" title="Baixar imagem" aria-label="Baixar imagem"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"/><path d="m6 11 6 6 6-6"/><path d="M5 20h14"/></svg></button>`);
   renderBaseBadge();
   $('#ovCopy').onclick=()=>ovExport('copy');$('#ovDownload').onclick=()=>ovExport('download');
   $('#projOpenBox').checked=PROJ.open;
@@ -1192,7 +1196,7 @@ function ovTrimCanvas(canvas){
 async function ovExport(mode){
   const target=$('#appView'),buttons=[$('#ovCopy'),$('#ovDownload')];if(!target)return;
   buttons.forEach(b=>b&&(b.disabled=true));
-  const old=buttons[mode==='copy'?0:1]?.textContent;if(buttons[mode==='copy'?0:1])buttons[mode==='copy'?0:1].textContent='Gerando…';
+  const btn=buttons[mode==='copy'?0:1];if(btn){btn.classList.add('busy');btn.title='Gerando…';}
   const say=t=>{let el=$('#ovExportStatus');if(!el){el=document.createElement('p');el.id='ovExportStatus';el.className='ov-export-status ov-noprint';el.setAttribute('role','status');$('#content')?.prepend(el);}el.textContent=t;};
   try{
     const render=await loadHtml2canvas();
@@ -1214,7 +1218,7 @@ async function ovExport(mode){
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
     if(mode!=='copy')say('Imagem baixada: '+name);
   }catch(error){say('Não foi possível gerar a imagem. '+(error?.message||String(error)));}
-  finally{document.body.classList.remove('ov-exporting');buttons.forEach(b=>b&&(b.disabled=false));if(buttons[mode==='copy'?0:1])buttons[mode==='copy'?0:1].textContent=old;}
+  finally{document.body.classList.remove('ov-exporting');buttons.forEach(b=>b&&(b.disabled=false));if(btn){btn.classList.remove('busy');btn.title=mode==='copy'?'Copiar imagem':'Baixar imagem';}}
 }
 
 // ===== Indicadores adicionais por tela (payload.extras, calculado no processamento das bases) =====
@@ -3504,7 +3508,7 @@ async function openModule(which){if(which==='administration'&&state.user?.perfil
 // Troca de área: cancela o que a área anterior ainda estava desenhando e limpa a tela antes de abrir a nova.
 ++state.requestId;++LOG.epoch;destroyCharts();if(state.map){try{state.map.remove()}catch{}state.map=null;}$('#content').innerHTML='';$('#biEditBar')?.remove();$('#biPanel')?.remove();state.module=which;sendDashboardActivity();document.body.dataset.module=which;$('#moduleHub')?.classList.add('hidden');$('#appView').classList.remove('hidden');renderUser();if(!state.shellBound){bindShell();state.shellBound=true;}if(!$('#switchModule')){const b=document.createElement('button');b.type='button';b.id='switchModule';b.className='btn ghost module-switch';b.innerHTML=moduleIcon('M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z')+'<span>Áreas</span>';b.onclick=()=>{$('#menuClose')?.click();showModules();};$('.header-account').prepend(b);}
 $('#switchModule').classList.toggle('hidden',state.user?.formationOnly===true);
-$('#appMenu .menu-footer').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';document.title=which==='logistics'?'Rebanho · Logística':'Rebanho · Supervisão';$('#appMenu .menu-caption').textContent=which==='logistics'?'PAINEL LOGÍSTICO':'PAINEL COMERCIAL';$('#appMenu .menu-heading strong').textContent=which==='logistics'?'Inteligência logística':'Inteligência comercial';$('.topbar .eyebrow').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';$('#refreshData').innerHTML='<span aria-hidden="true">↻</span> '+(which==='logistics'?'Atualizar dados':'Atualizar bases');$('#refreshData').disabled=false;
+$('#appMenu .menu-footer').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';document.title=which==='logistics'?'Rebanho · Logística':'Rebanho · Supervisão';$('#appMenu .menu-caption').textContent=which==='logistics'?'PAINEL LOGÍSTICO':'PAINEL COMERCIAL';$('#appMenu .menu-heading strong').textContent=which==='logistics'?'Inteligência logística':'Inteligência comercial';$('.topbar .eyebrow').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';{const t=which==='logistics'?'Atualizar dados':'Atualizar bases',rb=$('#refreshData');rb.title=t;rb.setAttribute('aria-label',t);};$('#refreshData').disabled=false;
 if(which==='administration'){state.page='users';document.title='Rebanho · Administração';$('.topbar .eyebrow').textContent='Central Rebanho';$('#pageTitle').textContent='Administração da plataforma';$('#pageSubtitle').textContent='Usuários, áreas e permissões';$('#activeMenuLabel').textContent='Administração';$('#appMenu .menu-heading strong').textContent='Administração';$('#appMenu .menu-caption').textContent='PLATAFORMA';$('#logFilters')?.classList.add('hidden');$('.filterbar').classList.add('hidden');$('#dataStatus').classList.add('hidden');$('#refreshData').hidden=true;$('#periodChip').hidden=true;$('#lastBaseUpdate').textContent='';$('#content').className='admin-content';renderUsers();return;}$('#refreshData').hidden=false;$('#periodChip').hidden=false;if(which==='commercial'){$('#content').className='';state.page=state.commercialPage||'overview';$('#activeMenuLabel').textContent=PAGE_META[state.page]?.[0]||'Comercial';$$('#appMenu [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===state.page));$('#logFilters')?.classList.add('hidden');if(!BI.published)await biInit();if(!state.worker)initData();else queryPage();}
 else{if(!logPageAllowed(LOG.page))LOG.page=['formation','agenda','transport','overview'].find(logPageAllowed)||'unavailable';
  if(LOG.page==='transport'){LOG.indicatorTab='transport';LOG.kind='transport';}
