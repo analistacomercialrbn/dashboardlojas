@@ -7525,7 +7525,7 @@ async function openLogMontage(id) {
     if (typeof DecompressionStream !== 'function') throw new Error('Este navegador não consegue abrir planilhas. Use o Chrome ou o Edge atualizados.');
     return await new Response(new Blob([f.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
   }
-  const xmlDecode = s => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const xmlDecode = s => String(s).replace(/&#x([0-9a-f]+);/gi, (a, x) => String.fromCodePoint(parseInt(x, 16))).replace(/&#(\d+);/g, (a, x) => String.fromCodePoint(+x)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   async function readXlsx(file) {
     const z = await unzip(await file.arrayBuffer());
     const ss = [...(await zipText(z['xl/sharedStrings.xml'])).matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => xmlDecode([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')));
@@ -7576,6 +7576,92 @@ async function openLogMontage(id) {
     const pagos = lines.map(l => l.pagamento).filter(Boolean).sort();
     return { ocp: String(ocp).toUpperCase(), representada: 'De Heus', arquivo: file.name, periodo: pagos.length ? dbr(pagos[0]) + ' a ' + dbr(pagos[pagos.length - 1]) : '', lines };
   }
+  /* Outras representadas: não têm XML de nota, entram só as comissões.
+     Vetanco manda Excel; DeLaval e Danbred mandam PDF (lido aqui no navegador, sem programas externos). */
+  const brNum = v => { const t = String(v == null ? '' : v).trim(); return t.includes(',') ? num(t.replace(/\./g, '').replace(',', '.')) : num(t); };
+  const brDate = v => { const m = String(v || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+  const MES_N = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
+  const refFromText = t => { const s2 = norm(t); let m = s2.match(/\b(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)[A-Z]*\s*(20\d{2})\b/); if (m) return m[2] + '-' + String(MES_N[m[1]]).padStart(2, '0'); m = s2.match(/\b(\d{1,2})\s(20\d{2})\b/); return m && +m[1] >= 1 && +m[1] <= 12 ? m[2] + '-' + m[1].padStart(2, '0') : ''; };
+  async function inflatePart(u8) {
+    const ds = new DecompressionStream('deflate'), w = ds.writable.getWriter(); w.write(u8).catch(() => { }); w.close().catch(() => { });
+    const r = ds.readable.getReader(), ch = []; try { for (; ;) { const x = await r.read(); if (x.done) break; ch.push(x.value); } } catch (e) { }
+    let n = 0; ch.forEach(c => n += c.length); const o = new Uint8Array(n); let p = 0; ch.forEach(c => { o.set(c, p); p += c.length; }); return o;
+  }
+  async function pdfText(file) {
+    const u8 = new Uint8Array(await file.arrayBuffer()), s2 = new TextDecoder('latin1').decode(u8), streams = [], re = /(?<!end)stream\r?\n/g; let m;
+    while ((m = re.exec(s2))) { const st = m.index + m[0].length, en = s2.indexOf('endstream', st); if (en < 0) break; const dict = s2.slice(s2.lastIndexOf('<<', m.index), m.index); const raw = u8.subarray(st, en); const d = /FlateDecode/.test(dict) ? await inflatePart(raw) : raw; streams.push(new TextDecoder('latin1').decode(d)); re.lastIndex = en + 9; }
+    const map = {};
+    streams.forEach(t => {
+      for (const b of t.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) for (const x of b[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) map[parseInt(x[1], 16)] = String.fromCodePoint(parseInt(x[2].slice(0, 4), 16));
+      for (const b of t.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) for (const x of b[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) { const a = parseInt(x[1], 16), e = parseInt(x[2], 16), c = parseInt(x[3], 16); for (let k = a; k <= e && k - a < 2000; k++) map[k] = String.fromCodePoint(c + k - a); }
+    });
+    const dec = hx => { let o = ''; const w2 = hx.length % 4 === 0 ? 4 : 2; for (let i = 0; i < hx.length; i += w2) { const c = parseInt(hx.slice(i, i + w2), 16); o += map[c] != null ? map[c] : String.fromCharCode(c + (w2 === 4 ? 29 : 0)); } return o; };
+    const lit = x => x.replace(/\\(\d{3})/g, (a, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\(.)/g, '$1');
+    const out = [];
+    streams.filter(t => /T[jJ]/.test(t) && !/begincmap/.test(t)).forEach(t => {
+      for (const x of t.matchAll(/\[([^\]]*)\]\s*TJ|<([0-9A-Fa-f]+)>\s*Tj|\(((?:[^)\\]|\\.)*)\)\s*Tj/g)) {
+        let o = '';
+        if (x[1] != null) { for (const q of x[1].matchAll(/<([0-9A-Fa-f]+)>|\(((?:[^)\\]|\\.)*)\)|(-?[\d.]+)/g)) { if (q[1]) o += dec(q[1]); else if (q[2] != null) o += lit(q[2]); else if (+q[3] < -1500) o += ' | '; } }
+        else if (x[2]) o = dec(x[2]); else o = lit(x[3]);
+        out.push(o);
+      }
+    });
+    return out.join('\n');
+  }
+  function parseDeLaval(text, file) {
+    const ref = refFromText((text.match(/RELAT\S*RIO DE COMISS\S*\s*-\s*[^\n]+/i) || [''])[0]) || refFromText(file.name);
+    const lines = [];
+    text.split('\n').forEach(row => {
+      const m = row.match(/^(\d{8})\s*\|\s*(.*?)\s*\|?\s*(\d{8})\s*\|\s*(.+?)\s*\|\s*(\d{6,12})\s*\|\s*([\d.]+,\d{2})(\d{6,12})?\s*\|\s*([\d.,]+)\s*\|\s*([\d.]+,\d{2})/);
+      if (!m) return;
+      const direta = /REBANHO/i.test(m[2]);
+      lines.push({ fatura: nfKey(m[5]), emissao: '', conta: m[3], cliente: m[4].trim(), valor_fatura: brNum(m[6]), pagamento: ref ? ref + '-01' : '', vencimento: '', valor_pago: brNum(m[6]),
+        item: m[7] || '', produto: 'Revenda ' + m[2].trim(), categoria: direta ? 'SEMREPASSE_DELAVAL' : 'DELAVAL', valor_item: brNum(m[6]), comissao: brNum(m[9]), pct: brNum(m[8]) });
+    });
+    if (!lines.length) throw new Error(file.name + ': não encontrei as linhas do relatório da DeLaval.');
+    return { ocp: 'DELAVAL-' + (ref || todayIso().slice(0, 7)), representada: 'DeLaval', arquivo: file.name, periodo: ref ? monthLabel(ref) : '', lines };
+  }
+  function parseDanbred(text, file) {
+    const lines = [], d = '([\\d.]+,\\d{2})';
+    const re = new RegExp('(\\d+)\\n(\\d+)\\n([^\\n]+)\\n([A-Z]{2})\\n(\\d\\d/\\d\\d/\\d{4})\\n(\\d\\d/\\d\\d/\\d{4})\\n(\\d+)\\n' + d + '\\n' + d + '\\n' + d + '\\n' + d + '\\n' + d + '\\n' + d + '\\n' + d + '\\n([^\\n]+)', 'g');
+    for (const m of text.matchAll(re)) {
+      const coms = [m[9], m[10], m[11]].map(brNum), pcts = [m[12], m[13], m[14]].map(brNum);
+      lines.push({ fatura: nfKey(m[7]), emissao: brDate(m[5]), conta: m[2], cliente: m[3].trim(), valor_fatura: brNum(m[8]), pagamento: brDate(m[6]), vencimento: brDate(m[6]), valor_pago: brNum(m[8]),
+        item: m[1], produto: m[15].trim(), categoria: 'DANBRED', valor_item: brNum(m[8]), comissao: Math.max.apply(null, coms), pct: Math.max.apply(null, pcts) });
+    }
+    if (!lines.length) throw new Error(file.name + ': não encontrei as linhas do relatório da Danbred.');
+    const pagos = lines.map(l => l.pagamento).filter(Boolean).sort(), ref = pagos.length ? pagos[pagos.length - 1].slice(0, 7) : todayIso().slice(0, 7);
+    const vend = (text.match(/Vendedor:\n\d+\n([A-ZÀ-Ú ]+)/) || [])[1];
+    return { ocp: 'DANBRED-' + ref + (vend ? '-' + norm(vend).replace(/\s+/g, '') : ''), representada: 'Danbred', arquivo: file.name, periodo: dbr(pagos[0]) + ' a ' + dbr(pagos[pagos.length - 1]), lines };
+  }
+  async function parseVetanco(file) {
+    const sheets = await readXlsx(file);
+    let sheet = null, head = -1, cols = {};
+    for (const s2 of sheets) { for (let i = 0; i < Math.min(s2.rows.length, 20); i++) { const map = {}; Object.entries(s2.rows[i]).forEach(([k, v]) => { map[norm(v)] = k; }); if (map['NF'] && (map['COMISSAO AJUSTADA'] || map['COMISSAO R']) && map['NOME DO CLIENTE FORNECEDOR']) { sheet = s2; head = i; cols = map; break; } } if (sheet) break; }
+    if (!sheet) return null;
+    const g = (row, name) => row[cols[norm(name)]], lines = [];
+    sheet.rows.slice(head + 1).forEach(row => {
+      const fatura = nfKey(g(row, 'NF')); if (!fatura) return;
+      const total = num(g(row, 'Total R$')), aj = g(row, 'Comissão Ajustada');
+      lines.push({ fatura, emissao: excelDate(g(row, 'Data de lançamento')), conta: g(row, 'Código do cliente/fornecedor') || '', cliente: g(row, 'Nome do cliente/fornecedor') || '', valor_fatura: total,
+        pagamento: excelDate(g(row, 'Data de lançamento')), vencimento: excelDate(g(row, 'Data de vencimento')), valor_pago: 0, item: g(row, 'Nº do item') || '', produto: g(row, 'Descrição do item/serviço') || '',
+        categoria: 'VETANCO', valor_item: total, comissao: r2(num(aj != null && aj !== '' ? aj : g(row, 'Comissão R$'))), pct: num(g(row, '% Comissão')) });
+    });
+    if (!lines.length) return null;
+    const lanc = lines.map(l => l.emissao).filter(Boolean).sort(), ref = refFromText(file.name.replace(/\.xlsx$/i, '')) || (lanc.length ? lanc[lanc.length - 1].slice(0, 7) : todayIso().slice(0, 7));
+    return { ocp: 'VETANCO-' + ref, representada: 'Vetanco', arquivo: file.name, periodo: monthLabel(ref), lines };
+  }
+  // Descobre de qual representada é o arquivo e lê.
+  async function parseAnyReport(file) {
+    if (/\.pdf$/i.test(file.name)) {
+      const t = await pdfText(file);
+      if (/CONTAS RECEBIDAS SOBRE VENDAS/i.test(t)) return parseDanbred(t, file);
+      if (/Dealer/i.test(t) && /RELAT\S*RIO DE COMISS/i.test(t)) return parseDeLaval(t, file);
+      throw new Error(file.name + ': não reconheci este PDF (ex.: Datamars). Digite o valor em "Repasse aos RCAs" > Outras representadas.');
+    }
+    const v = await parseVetanco(file); if (v) return v;
+    return parseDeHeus(file);
+  }
   async function parseNFe(file) {
     const text = await file.text();
     const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -7596,8 +7682,14 @@ async function openLogMontage(id) {
     const rows = (REP.data.cadastro || []), c = norm(cliente), lin = linhaOf(categoria);
     const same = rows.filter(r => { const rc = norm(r.cliente); return rc && (rc === c || c.startsWith(rc) || rc.startsWith(c)); });
     const specific = same.filter(r => String(r.linha || '*').toUpperCase() === lin);
-    return specific.length ? specific : same.filter(r => !r.linha || r.linha === '*');
+    const res = specific.length ? specific : same.filter(r => !r.linha || r.linha === '*');
+    if (res.length || lin === 'SEMREPASSE') return res;
+    // Regra com cliente "*": vale para todos os clientes de uma linha/representada (ex.: * + VETANCO → Raiane).
+    return rows.filter(r => String(r.cliente || '').trim() === '*' && lin && String(r.linha || '').toUpperCase() === lin);
   }
+  // Relatórios da De Heus são os únicos com XML de nota; as outras representadas entram só no repasse.
+  const isDH = r => !r || !r.representada || norm(r.representada) === 'DE HEUS';
+  function dhLines() { const ok = new Set((REP.data.relatorios || []).filter(isDH).map(r => String(r.ocp))); return (REP.data.linhas || []).filter(l => ok.has(String(l.ocp))); }
   function linesOf(ocp) { return (REP.data.linhas || []).filter(l => String(l.ocp) === String(ocp)); }
   function parcelsOfLines(lines) {
     const m = new Map();
@@ -7615,7 +7707,7 @@ async function openLogMontage(id) {
   function noteMatches() {
     if (REP._nm && REP._nm.d === REP.data) return REP._nm.m;
     const pays = new Map();
-    (REP.data.linhas || []).forEach(l => {
+    dhLines().forEach(l => {
       const k = nfKey(l.fatura), v = num(l.valor_pago); if (!k || v <= 0) return;
       const mp = pays.get(k) || new Map(), key = payKey(l);
       if (!mp.has(key)) mp.set(key, { key, ocp: l.ocp, vencimento: l.vencimento, pagamento: l.pagamento, valor: v });
@@ -7641,6 +7733,8 @@ async function openLogMontage(id) {
     REP._nm = { d: REP.data, m }; return m;
   }
   function conciliation(ocp) {
+    const repo = (REP.data.relatorios || []).find(r => String(r.ocp) === String(ocp));
+    if (!isDH(repo)) return parcelsOfLines(linesOf(ocp)).map(p => Object.assign(p, linhaOf((linesOf(ocp).find(l => l.fatura === p.fatura) || {}).categoria) === 'SEMREPASSE' ? { status: 'info', msg: 'Fora do repasse (venda direta)' } : { status: 'nx', msg: (repo.representada || 'Representada') + ' · sem nota para conferir' }));
     const nm = noteMatches();
     return parcelsOfLines(linesOf(ocp)).map(p => {
       const mt = nm.get(nfKey(p.fatura)), note = mt && mt.note;
@@ -7661,7 +7755,7 @@ async function openLogMontage(id) {
   }
   function paidMap() {
     const m = new Map();
-    (REP.data.linhas || []).forEach(l => { const k = nfKey(l.fatura); const o = m.get(k) || { pago: 0, com: 0, venc: new Map() }; const key = l.vencimento + '|' + r2(num(l.valor_pago)); if (!o.venc.has(key)) { o.venc.set(key, { vencimento: l.vencimento, valor: num(l.valor_pago), ocp: l.ocp }); o.pago += num(l.valor_pago); } o.com += num(l.comissao); m.set(k, o); });
+    dhLines().forEach(l => { const k = nfKey(l.fatura); const o = m.get(k) || { pago: 0, com: 0, venc: new Map() }; const key = l.vencimento + '|' + r2(num(l.valor_pago)); if (!o.venc.has(key)) { o.venc.set(key, { vencimento: l.vencimento, valor: num(l.valor_pago), ocp: l.ocp }); o.pago += num(l.valor_pago); } o.com += num(l.comissao); m.set(k, o); });
     return m;
   }
   // Situação de uma parcela sem pagamento, conforme o período coberto pelos relatórios enviados.
@@ -7675,7 +7769,7 @@ async function openLogMontage(id) {
   }
   function openParcels() {
     const nm = noteMatches(), paid = paidMap(), today = todayIso(), cov = coverage(), out = [];
-    const clientPct = new Map(); (REP.data.linhas || []).forEach(l => { const k = norm(l.cliente); const o = clientPct.get(k) || { c: 0, v: 0, seen: new Set() }; o.c += num(l.comissao); const key = l.fatura + '|' + l.vencimento + '|' + l.valor_pago; if (!o.seen.has(key)) { o.seen.add(key); o.v += num(l.valor_pago); } clientPct.set(k, o); });
+    const clientPct = new Map(); dhLines().forEach(l => { const k = norm(l.cliente); const o = clientPct.get(k) || { c: 0, v: 0, seen: new Set() }; o.c += num(l.comissao); const key = l.fatura + '|' + l.vencimento + '|' + l.valor_pago; if (!o.seen.has(key)) { o.seen.add(key); o.v += num(l.valor_pago); } clientPct.set(k, o); });
     nm.forEach(mt => {
       const n = mt.note, info = paid.get(nfKey(n.numero)), cp = clientPct.get(norm(n.cliente));
       const rate = info && info.pago > 0 ? info.com / info.pago : (cp && cp.v > 0 ? cp.c / cp.v : null);
@@ -7690,7 +7784,7 @@ async function openLogMontage(id) {
 
   function division(month) {
     const reps = (REP.data.relatorios || []).filter(r => String(r.pagamento_rca) === month);
-    const people = new Map(), semRca = new Map(), reprs = new Set();
+    const people = new Map(), semRca = new Map(), reprs = new Set(); let fora = 0;
     // Soma a base de comissão por pessoa/representada/percentual e só no fim aplica o % e arredonda (como na planilha do Guilherme).
     const get = pessoa => { const o = people.get(pessoa) || { pessoa, por: {}, bases: {}, total: 0 }; people.set(pessoa, o); return o; };
     const addBase = (pessoa, repr, base, p) => { reprs.add(repr); const o = get(pessoa), k = repr + '|' + p; o.bases[k] = (o.bases[k] || 0) + base; };
@@ -7698,6 +7792,7 @@ async function openLogMontage(id) {
     reps.forEach(rep => {
       const repr = rep.representada || 'De Heus';
       linesOf(rep.ocp).forEach(l => {
+        if (linhaOf(l.categoria) === 'SEMREPASSE') { fora += num(l.comissao); return; }
         const rows = cadastroFor(l.cliente, l.categoria), c = num(l.comissao);
         if (!rows.length) { const k = l.cliente + ' [' + (linhaOf(l.categoria) || '—') + ']'; semRca.set(k, (semRca.get(k) || 0) + c); return; }
         rows.forEach(r => {
@@ -7711,7 +7806,7 @@ async function openLogMontage(id) {
       Object.entries(o.bases).forEach(([k, base]) => { const [repr, p] = [k.slice(0, k.lastIndexOf('|')), num(k.slice(k.lastIndexOf('|') + 1))]; o.por[repr] = (o.por[repr] || 0) + Math.round(base * p + 1e-7) / 100; });
       Object.keys(o.por).forEach(r => { o.por[r] = r2(o.por[r]); }); o.total = r2(Object.values(o.por).reduce((s, v) => s + v, 0));
     });
-    return { reps, people: Array.from(people.values()).sort((a, b) => b.total - a.total), semRca: Array.from(semRca.entries()).sort((a, b) => b[1] - a[1]), reprs: Array.from(reprs) };
+    return { reps, people: Array.from(people.values()).sort((a, b) => b.total - a.total), semRca: Array.from(semRca.entries()).sort((a, b) => b[1] - a[1]), reprs: Array.from(reprs), fora: r2(fora) };
   }
 
   /* ───────── análises da tela nova ───────── */
@@ -7722,7 +7817,7 @@ async function openLogMontage(id) {
   }
   // Meses (pela data de pagamento) que têm relatório e os que faltam entre o primeiro e o mês passado.
   function coverage() {
-    const map = new Map(); (REP.data.relatorios || []).forEach(r => { const m = reportMonth(r.ocp); if (m) map.set(m, r.ocp); });
+    const map = new Map(); (REP.data.relatorios || []).filter(isDH).forEach(r => { const m = reportMonth(r.ocp); if (m) map.set(m, r.ocp); });
     const have = Array.from(map.keys()).sort(); if (!have.length) return { map, have, missing: [] };
     const prev = addMonths(new Date(), -1), last = have[have.length - 1] > prev ? have[have.length - 1] : prev;
     return { map, have, missing: monthsBetween(have[0], last).filter(m => !map.has(m)) };
@@ -7730,7 +7825,7 @@ async function openLogMontage(id) {
   // Notas que aparecem nos relatórios com saldo a pagar, mas cujo XML ainda não foi enviado.
   function openWithoutXml() {
     const notes = new Set((REP.data.notas || []).map(n => nfKey(n.numero))), by = new Map(), cov = coverage();
-    (REP.data.linhas || []).forEach(l => {
+    dhLines().forEach(l => {
       const k = nfKey(l.fatura); if (!k) return;
       const o = by.get(k) || { nf: k, cliente: l.cliente, emissao: l.emissao, valor: num(l.valor_fatura), parc: new Map(), com: 0 };
       const key = l.vencimento + '|' + r2(num(l.valor_pago));
@@ -7757,7 +7852,7 @@ async function openLogMontage(id) {
     const ord = { vencida: 0, aberto: 1, conferir: 2 }; return out.sort((a, b) => ord[a.situ] - ord[b.situ] || b.saldo - a.saldo);
   }
   function missingRules() {
-    const seen = new Map(); (REP.data.linhas || []).forEach(l => { const k = l.cliente + '|' + linhaOf(l.categoria); seen.set(k, (seen.get(k) || 0) + num(l.comissao)); });
+    const seen = new Map(); (REP.data.linhas || []).filter(l => linhaOf(l.categoria) !== 'SEMREPASSE').forEach(l => { const k = l.cliente + '|' + linhaOf(l.categoria); seen.set(k, (seen.get(k) || 0) + num(l.comissao)); });
     return Array.from(seen.entries()).filter(([k]) => { const [c, lin] = k.split('|'); return !cadastroFor(c, lin + '_').length; }).sort((a, b) => b[1] - a[1]);
   }
   function pendencias() {
@@ -7809,7 +7904,7 @@ async function openLogMontage(id) {
   const icon = p => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
   const SECTIONS = [
     ['Acompanhamento', [['painel', 'Painel'], ['conferencia', 'Conferência'], ['receber', 'A receber'], ['repasse', 'Repasse aos RCAs']]],
-    ['Arquivos', [['notas', 'Notas fiscais (XML)'], ['relatorios', 'Relatórios De Heus']]],
+    ['Arquivos', [['notas', 'Notas fiscais (XML)'], ['relatorios', 'Relatórios de comissão']]],
     ['Cadastros', [['clientes', 'Clientes'], ['pessoas', 'RCAs e supervisores'], ['representadas', 'Representadas'], ['regras', 'Regras de divisão']]]
   ];
   const PAL = ['#22d3ee', '#a78bfa', '#34d399', '#fbbf24', '#fb7185', '#60a5fa', '#f472b6', '#2dd4bf', '#c084fc', '#94a3b8'];
@@ -8027,8 +8122,8 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     const totalRep = div.people.reduce((s, p) => s + p.total, 0);
     c.innerHTML = `<div class="rp" id="rpRoot">
       <section class="rp-hero"><div class="rp-hero-head"><div><span class="rp-eyebrow">Comissões de representação</span><h1>Representação</h1><p>De Heus e outras representadas · conferência, parcelas a receber e repasse aos RCAs</p><span class="rp-live">● dados carregados às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · ${(REP.data.notas || []).length} NFs · ${(REP.data.linhas || []).length} linhas de relatório</span></div>
-        <div class="rp-actions"><button class="rp-btn light" id="rpUpXml" title="Pode escolher vários XMLs de uma vez">${icon(ICONS.xml)} Enviar XML das notas</button><button class="rp-btn gold" id="rpUpRel">${icon(ICONS.rel)} Enviar relatório De Heus</button>
-        <input type="file" id="repXml" accept=".xml,text/xml" multiple hidden><input type="file" id="repRel" accept=".xlsx" hidden></div></div>
+        <div class="rp-actions"><button class="rp-btn light" id="rpUpXml" title="Pode escolher vários XMLs de uma vez">${icon(ICONS.xml)} Enviar XML das notas</button><button class="rp-btn gold" id="rpUpRel">${icon(ICONS.rel)} Enviar relatório de comissão</button>
+        <input type="file" id="repXml" accept=".xml,text/xml" multiple hidden><input type="file" id="repRel" accept=".xlsx,.pdf" multiple hidden></div></div>
         <div class="rp-hero-kpis">
           <div class="rp-hk"><small>Comissão recebida em ${yr}</small><b data-count="${comAno}">${brl(comAno)}</b><span>${(REP.data.relatorios || []).length} relatório(s) enviados</span></div>
           <div class="rp-hk"><small>A repassar em ${h(monthLabel(REP.month))}</small><b data-count="${totalRep}">${brl(totalRep)}</b><span>${div.people.length} pessoa(s)</span></div>
@@ -8050,8 +8145,8 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     root.ondragleave = e => { if (e.target === root) root.classList.remove('rp-drag'); };
     root.ondrop = e => {
       e.preventDefault(); root.classList.remove('rp-drag'); if (REP.busy) return;
-      const fs = Array.from(e.dataTransfer.files || []), xml = fs.filter(f => /\.xml$/i.test(f.name)), xl = fs.filter(f => /\.xlsx$/i.test(f.name));
-      if (xml.length) uploadXml(xml); else if (xl.length) uploadReport(xl); else msg('Arraste arquivos .xml (notas) ou .xlsx (relatório da De Heus).', 'warn');
+      const fs = Array.from(e.dataTransfer.files || []), xml = fs.filter(f => /\.xml$/i.test(f.name)), xl = fs.filter(f => /\.(xlsx|pdf)$/i.test(f.name));
+      if (xml.length) uploadXml(xml); else if (xl.length) uploadReport(xl); else msg('Arraste arquivos .xml (notas) ou o relatório de comissão (.xlsx ou .pdf).', 'warn');
     };
     R[REP.tab](qs('#repBody'), P);
     countUp();
@@ -8079,12 +8174,13 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     for (const file of files) {
       setBusy(true, 'Lendo ' + file.name + '…');
       try {
-        const rep = await parseDeHeus(file);
+        const rep = await parseAnyReport(file);
         if (!rep.ocp) rep.ocp = (prompt(file.name + '\nNão encontrei a ordem de compra (OCP) no arquivo. Digite o número (ex.: OCP-364507):') || '').trim().toUpperCase();
         if (!rep.ocp) throw new Error('Envio cancelado: falta a ordem de compra.');
         const exists = (REP.data.relatorios || []).find(r => r.ocp === rep.ocp);
         const sug = exists && exists.pagamento_rca ? exists.pagamento_rca : addMonths(new Date(), 1);
-        const mes = (prompt(`Relatório ${rep.ocp} (${rep.periodo || file.name}) com ${rep.lines.length} linhas.\nEm que mês ele será pago aos RCAs? (formato AAAA-MM)\nObs.: o relatório de outubro foi pago aos RCAs em dezembro.`, sug) || '').trim();
+        const fora = rep.lines.filter(l => linhaOf(l.categoria) === 'SEMREPASSE').reduce((s2, l) => s2 + num(l.comissao), 0);
+        const mes = (prompt(`${rep.representada}: relatório ${rep.ocp} (${rep.periodo || file.name}) com ${rep.lines.length} linhas e comissão de ${brl(rep.lines.reduce((s2, l) => s2 + num(l.comissao), 0))}.` + (fora ? `\n${brl(fora)} é venda direta da Rebanho e fica fora do repasse.` : '') + `\nEm que mês ele será pago aos RCAs? (formato AAAA-MM)\nObs.: o relatório de outubro da De Heus foi pago aos RCAs em dezembro.`, sug) || '').trim();
         if (!/^\d{4}-\d{2}$/.test(mes)) throw new Error('Envio cancelado: mês de pagamento inválido.');
         if (exists && !confirm(`O relatório ${rep.ocp} já foi enviado antes. Substituir pelo arquivo novo?`)) throw new Error('Envio cancelado.');
         rep.pagamento_rca = mes;
@@ -8101,7 +8197,7 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     const byMonth = new Map(); linhas.forEach(l => { const m = String(l.pagamento || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) byMonth.set(m, (byMonth.get(m) || 0) + num(l.comissao)); });
     const months = Array.from(byMonth.keys()).sort();
     const byLine = new Map(); linhas.forEach(l => { const k = linhaOf(l.categoria) || 'Outros'; byLine.set(k, (byLine.get(k) || 0) + num(l.comissao)); });
-    const LN = { SUI: 'Suínos', RUM: 'Ruminantes', AVE: 'Aves', AQU: 'Aquicultura', ADT: 'Aditivos', MP: 'Matéria-prima', PET: 'Pet', EQU: 'Equinos' };
+    const LN = { SUI: 'Suínos', RUM: 'Ruminantes', AVE: 'Aves', AQU: 'Aquicultura', ADT: 'Aditivos', MP: 'Matéria-prima', PET: 'Pet', EQU: 'Equinos', VETANCO: 'Vetanco', DELAVAL: 'DeLaval', DANBRED: 'Danbred', SEMREPASSE: 'Fora do repasse' };
     const lines = Array.from(byLine.entries()).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
     const byCli = new Map(); linhas.forEach(l => byCli.set(l.cliente, (byCli.get(l.cliente) || 0) + num(l.comissao)));
     const top = Array.from(byCli.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -8138,14 +8234,14 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     const outras = (REP.data.outras || []).filter(o => String(o.pagamento_rca) === REP.month);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Repasse aos RCAs e supervisores</h3><p class="rep-sub">Soma dos relatórios marcados para pagamento no mês + valores digitados das outras representadas.</p></div>
       <label class="rep-row">Pagamento em <select id="repMonth">${months.map(m => `<option value="${m}" ${m === REP.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label></div>
-      <div class="rep-kpis"><div class="rep-kpi"><small>Relatórios no mês</small><b>${d.reps.length}</b><div class="rep-note">${d.reps.map(r => h(r.ocp)).join(', ') || 'nenhum'}</div></div><div class="rep-kpi"><small>Comissão recebida (De Heus)</small><b>${brl(totalRel)}</b></div><div class="rep-kpi"><small>Total a repassar</small><b>${brl(totalGeral)}</b></div><div class="rep-kpi"><small>Clientes sem RCA</small><b>${brl(totalSem)}</b><div class="rep-note">comissão De Heus sem dono nas regras</div></div></div>
+      <div class="rep-kpis"><div class="rep-kpi"><small>Relatórios no mês</small><b>${d.reps.length}</b><div class="rep-note">${d.reps.map(r => h(r.ocp)).join(', ') || 'nenhum'}</div></div><div class="rep-kpi"><small>Comissão recebida (relatórios)</small><b>${brl(totalRel)}</b></div><div class="rep-kpi"><small>Total a repassar</small><b>${brl(totalGeral)}</b></div><div class="rep-kpi"><small>Clientes sem RCA</small><b>${brl(totalSem)}</b><div class="rep-note">comissão De Heus sem dono nas regras</div></div></div>
       <div class="rp-grid" style="margin-top:14px"><div>${table([{ t: 'Pessoa' }].concat(reprs.map(r => ({ t: r, n: 1 }))).concat([{ t: 'Total', n: 1 }]), rows, `<td>Total</td>${reprs.map(r => `<td class="n">${brl(d.people.reduce((s, p) => s + (p.por[r] || 0), 0))}</td>`).join('')}<td class="n">${brl(totalGeral)}</td>`)}</div>
       <div class="rp-chart"><canvas id="rpChDiv"></canvas></div></div>
-      <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyDiv">Copiar para o Excel</button></div></div>
+      ${d.fora ? `<p class="rep-note">${brl(d.fora)} de comissão de venda direta da Rebanho ficou fora do repasse.</p>` : ''}<div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyDiv">Copiar para o Excel</button></div></div>
       <div class="rep-card"><h3>Outras representadas (valores digitados)</h3><p class="rep-sub">Digite o valor que cada pessoa recebe de cada representada em ${h(monthLabel(REP.month))}. As listas vêm dos cadastros.</p>
       ${table(['Pessoa', 'Representada', { t: 'Valor (R$)', n: 1 }, 'Observação', ''], outras.concat([{}]).map(o => `<tr><td><input list="rpPessoas" data-f="pessoa" value="${h(o.pessoa || '')}"></td><td><input list="rpRepr" data-f="representada" value="${h(o.representada || '')}"></td><td><input class="rep-num" data-f="valor" value="${o.valor != null && o.valor !== '' ? String(num(o.valor)).replace('.', ',') : ''}"></td><td><input data-f="observacao" value="${h(o.observacao || '')}"></td><td><button class="rp-btn ghost mini rep-del">×</button></td></tr>`), null).replace('rep-scroll', 'rep-scroll" id="repOutras')}
       <div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repAddOutra">+ Linha</button><button class="rp-btn pri" id="repSaveOutras">Salvar valores de ${h(monthLabel(REP.month))}</button></div></div>
-      ${d.semRca.length ? `<div class="rep-card"><h3>Comissão De Heus sem RCA</h3><p class="rep-sub">Esses clientes não estão em nenhuma regra de divisão. <a href="#" id="rpGoRegras">Criar regras →</a></p>${table(['Cliente [linha]', { t: 'Comissão De Heus', n: 1 }], d.semRca.map(x => `<tr><td>${h(x[0])}</td><td class="n">${brl(x[1])}</td></tr>`), `<td>Total</td><td class="n">${brl(totalSem)}</td>`)}</div>` : ''}`;
+      ${d.semRca.length ? `<div class="rep-card"><h3>Comissão sem RCA</h3><p class="rep-sub">Esses clientes não estão em nenhuma regra de divisão. <a href="#" id="rpGoRegras">Criar regras →</a></p>${table(['Cliente [linha]', { t: 'Comissão De Heus', n: 1 }], d.semRca.map(x => `<tr><td>${h(x[0])}</td><td class="n">${brl(x[1])}</td></tr>`), `<td>Total</td><td class="n">${brl(totalSem)}</td>`)}</div>` : ''}`;
     chart('rpChDiv', 'bar', d.people.map(p => cut(p.pessoa, 22)), reprs.map((r, i) => ({ label: r, data: d.people.map(p => p.por[r] || 0), backgroundColor: PAL[i % PAL.length] })), { horizontal: true, stacked: true });
     qs('#repMonth').onchange = e => { REP.month = e.target.value; render(); };
     qs('#repCopyDiv').onclick = () => copyTsv([['Pessoa'].concat(reprs).concat(['Total'])].concat(d.people.map(p => [p.pessoa].concat(reprs.map(r => p.por[r] || 0)).concat([p.total]))));
@@ -8213,7 +8309,7 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     const cov = coverage(), reps = (REP.data.relatorios || []).slice().sort((a, b) => String(reportMonth(b.ocp)).localeCompare(String(reportMonth(a.ocp))));
     const opts = cur => Array.from(new Set([addMonths(new Date(), -2), addMonths(new Date(), -1), addMonths(new Date(), 0), addMonths(new Date(), 1), addMonths(new Date(), 2), cur].filter(Boolean))).sort();
     const end = cov.have.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : '';
-    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Relatórios de comissão da De Heus</h3><p class="rep-sub">Um relatório por mês. O mês de referência é o mês em que os clientes pagaram; o mês de repasse é quando os RCAs recebem.</p></div><button class="rp-btn gold" id="rpRelUp">${icon(ICONS.rel)} Enviar relatório</button></div>
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Relatórios de comissão</h3><p class="rep-sub">De Heus (Excel), Vetanco (Excel), DeLaval e Danbred (PDF). Um relatório por mês de cada representada. O mês de referência é o mês em que os clientes pagaram; o mês de repasse é quando os RCAs recebem.</p></div><button class="rp-btn gold" id="rpRelUp">${icon(ICONS.rel)} Enviar relatório</button></div>
       ${cov.have.length ? `<div class="rp-months" style="margin-bottom:14px">${monthsBetween(cov.have[0], end).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div>` : ''}
       ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(repTotal(r))}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + repTotal(r), 0))}</td><td colspan="2"></td>`)}</div>`;
     qs('#rpRelUp').onclick = () => qs('#repRel').click();
@@ -8273,7 +8369,7 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
   function renderCadastro(body) {
     const rows = (REP.data.cadastro || []).slice(), missing = missingRules();
     const line = r => `<tr><td><input list="rpCli" data-f="cliente" value="${h(r.cliente || '')}" style="min-width:200px"></td><td><input data-f="linha" value="${h(r.linha || '*')}" style="max-width:70px"></td><td><input list="rpPessoas" data-f="rca" value="${h(r.rca || '')}" style="min-width:130px"></td><td><input class="rep-num" data-f="pct_rca" value="${r.pct_rca != null && r.pct_rca !== '' ? h(String(num(r.pct_rca)).replace('.', ',')) : '25'}"></td><td><input list="rpSup" data-f="supervisor" value="${h(r.supervisor || '')}" style="min-width:130px"></td><td><input class="rep-num" data-f="pct_supervisor" value="${r.pct_supervisor != null && r.pct_supervisor !== '' ? h(String(num(r.pct_supervisor)).replace('.', ',')) : ''}"></td><td><input data-f="observacao" value="${h(r.observacao || '')}"></td><td><button class="rp-btn ghost mini rep-del">×</button></td></tr>`;
-    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Regras de divisão: cliente + linha → RCA e supervisor</h3><p class="rep-sub">É o que define o repasse. <b>Linha</b> é o começo da "Categoria de venda" do relatório (SUI = suínos, RUM = ruminantes…); use <b>*</b> para todas. Uma linha específica vale no lugar do "*". Se o mesmo cliente e linha tiverem mais de um RCA, todos recebem.</p></div><span class="rp-dirty" id="rpDirty" hidden>Alterações não salvas</span></div>
+    body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Regras de divisão: cliente + linha → RCA e supervisor</h3><p class="rep-sub">É o que define o repasse. <b>Linha</b> é o começo da "Categoria de venda" do relatório (SUI = suínos, RUM = ruminantes…); use <b>*</b> para todas. Uma linha específica vale no lugar do "*". Se o mesmo cliente e linha tiverem mais de um RCA, todos recebem. Use <b>*</b> no cliente para valer em todos os clientes de uma representada (ex.: cliente * + linha VETANCO → Raiane). Linhas "SEMREPASSE" (venda direta da Rebanho) ficam fora do repasse.</p></div><span class="rp-dirty" id="rpDirty" hidden>Alterações não salvas</span></div>
       ${missing.length ? `<div class="rep-card rp-warnbox" style="margin-bottom:14px"><h3>Clientes dos relatórios sem regra (${missing.length})</h3><p class="rep-sub">Clique em "Adicionar" para criar a regra. RCA, supervisor e % vêm do pré-cadastro do cliente e das pessoas, quando existirem.</p>${table(['Cliente', 'Linha', { t: 'Comissão De Heus (todos os relatórios)', n: 1 }, ''], missing.map(([k, v]) => { const [c, lin] = k.split('|'); return `<tr><td>${h(c)}</td><td>${h(lin || '—')}</td><td class="n">${brl(v)}</td><td><button class="rp-btn ghost mini rep-addmiss" data-c="${h(c)}" data-l="${h(lin || '*')}">Adicionar</button></td></tr>`; }))}<div class="rep-row" style="margin-top:8px"><button class="rp-btn ghost" id="rpAddAll">Adicionar todos (linha *)</button></div></div>` : ''}
       <div class="rp-toolbar"><input class="rp-search" id="rpFilter" placeholder="Filtrar por cliente, RCA ou supervisor…" data-keep="1"><button class="rp-btn ghost" id="repAddCad">+ Nova regra</button><button class="rp-btn pri" id="repSaveCad">Salvar regras</button></div>
       <div id="repCad">${table(['Cliente (como vem no relatório)', 'Linha', 'RCA', { t: '% RCA', n: 1 }, 'Supervisor', { t: '% Superv.', n: 1 }, 'Observação', ''], rows.map(line))}</div></div>`;
