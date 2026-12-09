@@ -7622,9 +7622,8 @@ async function openLogMontage(id) {
     text.split('\n').forEach(row => {
       const m = row.match(/^(\d{8})\s*\|\s*(.*?)\s*\|?\s*(\d{8})\s*\|\s*(.+?)\s*\|\s*(\d{6,12})\s*\|\s*([\d.]+,\d{2})(\d{6,12})?\s*\|\s*([\d.,]+)\s*\|\s*([\d.]+,\d{2})/);
       if (!m) return;
-      const direta = /REBANHO/i.test(m[2]);
       lines.push({ fatura: nfKey(m[5]), emissao: '', conta: m[3], cliente: m[4].trim(), valor_fatura: brNum(m[6]), pagamento: ref ? ref + '-01' : '', vencimento: '', valor_pago: brNum(m[6]),
-        item: m[7] || '', produto: 'Revenda ' + m[2].trim(), categoria: direta ? 'SEMREPASSE_DELAVAL' : 'DELAVAL', valor_item: brNum(m[6]), comissao: brNum(m[9]), pct: brNum(m[8]) });
+        item: m[7] || '', produto: 'Revenda ' + m[2].trim(), categoria: 'DELAVAL', valor_item: brNum(m[6]), comissao: brNum(m[9]), pct: brNum(m[8]) });
     });
     if (!lines.length) throw new Error(file.name + ': não encontrei as linhas do relatório da DeLaval.');
     return { ocp: 'DELAVAL-' + (ref || todayIso().slice(0, 7)), representada: 'DeLaval', arquivo: file.name, periodo: ref ? monthLabel(ref) : '', lines };
@@ -7790,15 +7789,33 @@ async function openLogMontage(id) {
     return out.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   }
 
+  // Repasse parcelado: um relatório pode ser pago aos RCAs em vários meses seguidos.
+  const parcelasOf = r => { const n = Math.floor(num(r && r.parcelas_rca)); return n >= 1 ? Math.min(24, n) : 1; };
+  const monthPlus = (m, k) => { const y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + k; return (y + Math.floor(mo / 12)) + '-' + String(((mo % 12) + 12) % 12 + 1).padStart(2, '0'); };
+  const repMonths = r => /^\d{4}-\d{2}$/.test(String(r.pagamento_rca || '')) ? Array.from({ length: parcelasOf(r) }, (_, i) => monthPlus(String(r.pagamento_rca), i)) : [];
+  const parcelaLabel = (r, month) => { const n = parcelasOf(r); return n > 1 ? ' (' + (repMonths(r).indexOf(month) + 1) + '/' + n + ')' : ''; };
   function division(month) {
-    const reps = (REP.data.relatorios || []).filter(r => String(r.pagamento_rca) === month);
+    const reps = (REP.data.relatorios || []).filter(r => repMonths(r).includes(month));
     const people = new Map(), semRca = new Map(), reprs = new Set(); let fora = 0;
     // Soma a base de comissão por pessoa/representada/percentual e só no fim aplica o % e arredonda (como na planilha do Guilherme).
     const get = pessoa => { const o = people.get(pessoa) || { pessoa, por: {}, bases: {}, total: 0 }; people.set(pessoa, o); return o; };
     const addBase = (pessoa, repr, base, p) => { reprs.add(repr); const o = get(pessoa), k = repr + '|' + p; o.bases[k] = (o.bases[k] || 0) + base; };
     const add = (pessoa, repr, v) => { reprs.add(repr); const o = get(pessoa); o.por[repr] = (o.por[repr] || 0) + v; };
     reps.forEach(rep => {
-      const repr = rep.representada || 'De Heus';
+      const repr = rep.representada || 'De Heus', nParc = parcelasOf(rep);
+      if (nParc > 1) {
+        // Calcula o valor cheio de cada pessoa neste relatório e paga uma parte por mês; a última parte leva a sobra dos centavos.
+        const idx = repMonths(rep).indexOf(month), full = new Map();
+        linesOf(rep.ocp).forEach(l => {
+          if (linhaOf(l.categoria) === 'SEMREPASSE') { fora += num(l.comissao) / nParc; return; }
+          const rows = cadastroFor(l.cliente, l.categoria), c = num(l.comissao);
+          if (!rows.length) { const k = l.cliente + ' [' + (linhaOf(l.categoria) || '—') + ']'; semRca.set(k, (semRca.get(k) || 0) + c / nParc); return; }
+          rows.forEach(r => [[r.rca, r.pct_rca], [r.supervisor, r.pct_supervisor]].forEach(([pes, pc]) => { if (pes && num(pc)) { const k = pes + '|' + num(pc); full.set(k, (full.get(k) || 0) + c); } }));
+        });
+        const tot = new Map(); full.forEach((base, k) => { const pes = k.slice(0, k.lastIndexOf('|')), pc = num(k.slice(k.lastIndexOf('|') + 1)); tot.set(pes, (tot.get(pes) || 0) + Math.round(base * pc + 1e-7) / 100); });
+        tot.forEach((v, pes) => { const parte = r2(v / nParc); add(pes, repr, idx < nParc - 1 ? parte : r2(v - parte * (nParc - 1))); });
+        return;
+      }
       linesOf(rep.ocp).forEach(l => {
         if (linhaOf(l.categoria) === 'SEMREPASSE') { fora += num(l.comissao); return; }
         const rows = cadastroFor(l.cliente, l.categoria), c = num(l.comissao);
@@ -8110,7 +8127,7 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     finally { setBusy(false); }
     const reps = (REP.data.relatorios || []).slice().sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)));
     if (!REP.ocp || !reps.find(r => r.ocp === REP.ocp)) REP.ocp = reps[0] ? reps[0].ocp : '';
-    const months = Array.from(new Set(reps.map(r => r.pagamento_rca).filter(Boolean).concat((REP.data.outras || []).map(o => o.pagamento_rca)))).sort();
+    const months = Array.from(new Set([].concat(...reps.map(repMonths)).concat((REP.data.outras || []).map(o => o.pagamento_rca)))).sort();
     if (!REP.month) REP.month = months.includes(addMonths(new Date(), 0)) ? addMonths(new Date(), 0) : (months[months.length - 1] || addMonths(new Date(), 1));
     return true;
   }
@@ -8192,6 +8209,8 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
         if (!/^\d{4}-\d{2}$/.test(mes)) throw new Error('Envio cancelado: mês de pagamento inválido.');
         if (exists && !confirm(`O relatório ${rep.ocp} já foi enviado antes. Substituir pelo arquivo novo?`)) throw new Error('Envio cancelado.');
         rep.pagamento_rca = mes;
+        const parc = (prompt('Dividir o repasse deste relatório em quantos meses?\n1 = paga tudo em ' + monthLabel(mes) + '. Ex.: 4 = paga um quarto por mês, a partir de ' + monthLabel(mes) + '.', '1') || '1').trim();
+        rep.parcelas_rca = Math.max(1, Math.min(24, Math.floor(num(parc)) || 1));
         const r = await call('saveReport', { report: rep });
         done.push(`${r.ocp}: ${r.linhas} linhas, comissão ${brl(r.total)}`); REP.ocp = r.ocp; REP.month = mes;
       } catch (e) { setBusy(false); msg(file.name + ': ' + e.message, 'bad'); if (!done.length) return; break; }
@@ -8235,14 +8254,14 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     return `<label>Relatório <select id="${id}">${reps.map(r => `<option value="${h(r.ocp)}" ${r.ocp === REP.ocp ? 'selected' : ''}>${h(r.ocp)} · ${h(monthLabel(reportMonth(r.ocp)))} · pago aos RCAs em ${h(monthLabel(r.pagamento_rca))}</option>`).join('') || '<option value="">nenhum enviado</option>'}</select></label>`;
   }
   function renderResumo(body) {
-    const months = Array.from(new Set((REP.data.relatorios || []).map(r => r.pagamento_rca).filter(Boolean).concat((REP.data.outras || []).map(o => o.pagamento_rca)).concat([REP.month, addMonths(new Date(), 0), addMonths(new Date(), 1)]))).sort();
+    const months = Array.from(new Set([].concat(...(REP.data.relatorios || []).map(repMonths)).concat((REP.data.outras || []).map(o => o.pagamento_rca)).concat([REP.month, addMonths(new Date(), 0), addMonths(new Date(), 1)]))).sort();
     const d = division(REP.month), reprs = d.reprs;
-    const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + repTotal(r), 0);
+    const totalGeral = d.people.reduce((s, p) => s + p.total, 0), totalSem = d.semRca.reduce((s, x) => s + x[1], 0), totalRel = d.reps.reduce((s, r) => s + repTotal(r) / parcelasOf(r), 0);
     const rows = d.people.map(p => `<tr><td>${h(p.pessoa)}</td>${reprs.map(r => `<td class="n">${p.por[r] ? brl(p.por[r]) : '-'}</td>`).join('')}<td class="n"><b>${brl(p.total)}</b></td></tr>`);
     const outras = (REP.data.outras || []).filter(o => String(o.pagamento_rca) === REP.month);
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Repasse aos RCAs e supervisores</h3><p class="rep-sub">Soma dos relatórios marcados para pagamento no mês + valores digitados das outras representadas.</p></div>
       <label class="rep-row">Pagamento em <select id="repMonth">${months.map(m => `<option value="${m}" ${m === REP.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></label></div>
-      <div class="rep-kpis"><div class="rep-kpi"><small>Relatórios no mês</small><b>${d.reps.length}</b><div class="rep-note">${d.reps.map(r => h(r.ocp)).join(', ') || 'nenhum'}</div></div><div class="rep-kpi"><small>Comissão recebida (relatórios)</small><b>${brl(totalRel)}</b></div><div class="rep-kpi"><small>Total a repassar</small><b>${brl(totalGeral)}</b></div><div class="rep-kpi"><small>Clientes sem RCA</small><b>${brl(totalSem)}</b><div class="rep-note">comissão De Heus sem dono nas regras</div></div></div>
+      <div class="rep-kpis"><div class="rep-kpi"><small>Relatórios no mês</small><b>${d.reps.length}</b><div class="rep-note">${d.reps.map(r => h(r.ocp + parcelaLabel(r, REP.month))).join(', ') || 'nenhum'}</div></div><div class="rep-kpi"><small>Comissão recebida (relatórios)</small><b>${brl(totalRel)}</b></div><div class="rep-kpi"><small>Total a repassar</small><b>${brl(totalGeral)}</b></div><div class="rep-kpi"><small>Clientes sem RCA</small><b>${brl(totalSem)}</b><div class="rep-note">comissão De Heus sem dono nas regras</div></div></div>
       <div class="rp-grid" style="margin-top:14px"><div>${table([{ t: 'Pessoa' }].concat(reprs.map(r => ({ t: r, n: 1 }))).concat([{ t: 'Total', n: 1 }]), rows, `<td>Total</td>${reprs.map(r => `<td class="n">${brl(d.people.reduce((s, p) => s + (p.por[r] || 0), 0))}</td>`).join('')}<td class="n">${brl(totalGeral)}</td>`)}</div>
       <div class="rp-chart"><canvas id="rpChDiv"></canvas></div></div>
       ${d.fora ? `<p class="rep-note">${brl(d.fora)} de comissão de venda direta da Rebanho ficou fora do repasse.</p>` : ''}<div class="rep-row" style="margin-top:10px"><button class="rp-btn ghost" id="repCopyDiv">Copiar para o Excel</button></div></div>
@@ -8319,10 +8338,11 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     const end = cov.have.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : '';
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>Relatórios de comissão</h3><p class="rep-sub">De Heus (Excel), Vetanco (Excel), DeLaval e Danbred (PDF). Um relatório por mês de cada representada. O mês de referência é o mês em que os clientes pagaram; o mês de repasse é quando os RCAs recebem.</p></div><button class="rp-btn gold" id="rpRelUp">${icon(ICONS.rel)} Enviar relatório</button></div>
       ${cov.have.length ? `<div class="rp-months" style="margin-bottom:14px">${monthsBetween(cov.have[0], end).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div>` : ''}
-      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td class="n">${num(r.linhas)}</td><td class="n">${brl(repTotal(r))}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="5">Total</td><td class="n">${brl(reps.reduce((s, r) => s + repTotal(r), 0))}</td><td colspan="2"></td>`)}</div>`;
+      ${table(['Ordem de compra', 'Mês de referência', 'Período', 'Repasse aos RCAs', 'Dividir em', { t: 'Linhas', n: 1 }, { t: 'Comissão', n: 1 }, 'Enviado em', ''], reps.map(r => `<tr><td><a href="#" class="rp-open" data-o="${h(r.ocp)}">${h(r.ocp)}</a></td><td>${h(monthLabel(reportMonth(r.ocp)))}</td><td>${h(r.periodo)}</td><td><select class="rp-paymonth" data-o="${h(r.ocp)}">${opts(r.pagamento_rca).map(m => `<option value="${m}" ${m === r.pagamento_rca ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select></td><td><select class="rp-parc" data-o="${h(r.ocp)}" data-m="${h(r.pagamento_rca)}">${Array.from({ length: 12 }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === parcelasOf(r) ? 'selected' : ''}>${n === 1 ? 'De uma vez' : n + ' meses'}</option>`).join('')}</select>${parcelasOf(r) > 1 ? `<div class="rep-note">${monthLabel(repMonths(r)[0])} a ${monthLabel(repMonths(r).slice(-1)[0])} · ${brl(repTotal(r) / parcelasOf(r))}/mês de comissão</div>` : ''}</td><td class="n">${num(r.linhas)}</td><td class="n">${brl(repTotal(r))}</td><td>${h(r.enviado_em)}</td><td><button class="rp-btn ghost mini rp-delrep" data-o="${h(r.ocp)}" title="Remover relatório">×</button></td></tr>`), `<td colspan="6">Total</td><td class="n">${brl(reps.reduce((s, r) => s + repTotal(r), 0))}</td><td colspan="2"></td>`)}</div>`;
     qs('#rpRelUp').onclick = () => qs('#repRel').click();
     qsa('.rp-open', body).forEach(a => a.onclick = e => { e.preventDefault(); REP.ocp = a.dataset.o; go('conferencia'); });
     qsa('.rp-paymonth', body).forEach(s => s.onchange = async () => { setBusy(true, 'Salvando…'); try { await call('setReportMonth', { ocp: s.dataset.o, pagamento_rca: s.value }); await reload(); msg('Mês de repasse atualizado.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
+    qsa('.rp-parc', body).forEach(s => s.onchange = async () => { setBusy(true, 'Salvando…'); try { await call('setReportMonth', { ocp: s.dataset.o, pagamento_rca: s.dataset.m, parcelas_rca: +s.value }); await reload(); msg(+s.value > 1 ? 'Repasse dividido em ' + s.value + ' meses.' : 'Repasse de uma vez.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
     qsa('.rp-delrep', body).forEach(b => b.onclick = async () => { if (!confirm('Remover o relatório ' + b.dataset.o + '? As notas fiscais continuam salvas.')) return; setBusy(true, 'Removendo…'); try { await call('deleteReport', { ocp: b.dataset.o }); if (REP.ocp === b.dataset.o) REP.ocp = ''; await reload(); msg('Relatório removido.', 'ok'); } catch (er) { setBusy(false); msg(er.message, 'bad'); } });
   }
 

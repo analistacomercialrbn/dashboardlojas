@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/681e3e4e480184ba6e150018930c3f6954b660d3/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/181454012ab07497f2f55e297b96c60776b32112/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -5886,7 +5886,7 @@ function instalarGatilhoSugestoesIA() {
 const REP_SHEETS = {
   notas: ['chave', 'numero', 'serie', 'emissao', 'emitente_cnpj', 'emitente', 'cliente_doc', 'cliente', 'valor', 'parcelas', 'arquivo', 'enviado_em', 'enviado_por'],
   parcelas: ['nf', 'chave', 'parcela', 'vencimento', 'valor'],
-  relatorios: ['ocp', 'representada', 'periodo', 'pagamento_rca', 'total_comissao', 'linhas', 'arquivo', 'enviado_em', 'enviado_por'],
+  relatorios: ['ocp', 'representada', 'periodo', 'pagamento_rca', 'total_comissao', 'linhas', 'arquivo', 'enviado_em', 'enviado_por', 'parcelas_rca'],
   linhas: ['ocp', 'fatura', 'emissao', 'conta', 'cliente', 'valor_fatura', 'pagamento', 'vencimento', 'valor_pago', 'item', 'produto', 'categoria', 'valor_item', 'comissao', 'pct'],
   cadastro: ['cliente', 'linha', 'rca', 'pct_rca', 'supervisor', 'pct_supervisor', 'observacao'],
   outras: ['pagamento_rca', 'pessoa', 'representada', 'valor', 'observacao'],
@@ -5934,6 +5934,8 @@ function repNum_(v) { const n = Number(v); return isFinite(n) ? Math.round(n * 1
 function repPct_(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 function repText_(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max || 200); }
 function repDate_(v) { const s = repText_(v, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+// Em quantos meses o repasse de um relatório é dividido (1 = de uma vez; no máximo 24).
+function repParcelas_(v) { const n = Math.floor(Number(v)); return isFinite(n) && n >= 1 ? Math.min(24, n) : 1; }
 function repMonth_(v) { const s = repText_(v, 7); return /^\d{4}-\d{2}$/.test(s) ? s : ''; }
 
 function repApi_(user, payload) {
@@ -5983,7 +5985,7 @@ function repApi_(user, payload) {
       if (!lines.length) throw new Error('O relatório não tem linhas de comissão.');
       const reports = repRead_(ss, 'relatorios').filter(x => String(x.ocp) !== ocp);
       const total = Math.round(lines.reduce((s, l) => s + l.comissao, 0) * 100) / 100;
-      reports.push({ ocp, representada: repText_(r.representada || 'De Heus', 40), periodo: repText_(r.periodo, 60), pagamento_rca: repMonth_(r.pagamento_rca), total_comissao: total, linhas: lines.length, arquivo: repText_(r.arquivo, 120), enviado_em: Utilities.formatDate(new Date(), 'America/Fortaleza', 'yyyy-MM-dd HH:mm'), enviado_por: user.login });
+      reports.push({ ocp, representada: repText_(r.representada || 'De Heus', 40), periodo: repText_(r.periodo, 60), pagamento_rca: repMonth_(r.pagamento_rca), parcelas_rca: repParcelas_(r.parcelas_rca), total_comissao: total, linhas: lines.length, arquivo: repText_(r.arquivo, 120), enviado_em: Utilities.formatDate(new Date(), 'America/Fortaleza', 'yyyy-MM-dd HH:mm'), enviado_por: user.login });
       const others = repRead_(ss, 'linhas').filter(x => String(x.ocp) !== ocp);
       repWrite_(ss, 'relatorios', reports);
       repWrite_(ss, 'linhas', others.concat(lines));
@@ -5994,7 +5996,7 @@ function repApi_(user, payload) {
       const ocp = repText_(payload.ocp, 40), month = repMonth_(payload.pagamento_rca);
       const reports = repRead_(ss, 'relatorios'); const rep = reports.find(x => String(x.ocp) === ocp);
       if (!rep) throw new Error('Relatório não encontrado.');
-      rep.pagamento_rca = month; repWrite_(ss, 'relatorios', reports);
+      rep.pagamento_rca = month; if (payload.parcelas_rca != null) rep.parcelas_rca = repParcelas_(payload.parcelas_rca); repWrite_(ss, 'relatorios', reports);
       return { ok: true };
     }
     if (op === 'deleteReport') {
