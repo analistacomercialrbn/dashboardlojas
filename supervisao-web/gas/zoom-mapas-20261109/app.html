@@ -1386,7 +1386,7 @@ body.ct-page .filter-group.period{display:none!important}
 /* Mix e Produtos — visual das páginas novas */
 #content.mp-report{display:flex;flex-direction:column;gap:16px;color:#0f1b3d;font-family:Inter,system-ui,sans-serif}
 .mp-report p{margin:0}
-.mp-toolbar{flex-wrap:wrap;gap:8px}
+.mp-toolbar{flex-wrap:wrap;gap:8px}.mp-top-xlsx{margin-left:auto;white-space:nowrap}.mp-top-xlsx:disabled{opacity:.6;cursor:wait}
 .mp-period{margin-left:auto}
 .mp-warn{padding:10px 14px;border-radius:10px;background:#fff6e5;border:1px solid #f0d9a6;color:#7a5a12;font-size:13px}
 .mp-hero{gap:10px!important}
@@ -1884,7 +1884,7 @@ const concurrency=4;
     pages.sort((a,b)=>a.offset-b.offset).forEach(page=>consume(page.records));
     postStage('Dados recebidos: '+Math.min(received,expected).toLocaleString('pt-BR')+' de '+expected.toLocaleString('pt-BR')+' registros',30+Math.min(60,received/Math.max(expected,1)*60));
   }
-  if(ranges)return;
+  if(ranges){PENDING_OPEN_ORDERS=pendingOpenOrders;return;}
   if(!SALES.length)throw new Error('A base preparada não contém vendas fechadas.');
   if(SALES.length!==Number(SERVER_INFO.salesCount))throw new Error('O cache chegou incompleto ('+SALES.length.toLocaleString('pt-BR')+' vendas). Clique em “Atualizar bases” e tente novamente.');
   RCA_BY_CODE=new Map(RCAS.map(r=>[r.code,r]));
@@ -1900,6 +1900,7 @@ async function fetchOpenOrders(result=undefined){
   });
 }
 // Atualização leve: guarda no navegador os meses antigos (que não mudam) e baixa só cadastros e meses recentes.
+let PENDING_OPEN_ORDERS=null;
 async function fetchIncremental(cached,info){
   const L=info?.layout;if(!L||!cached?.sales?.length||!L.fromMonth)return false;
   const from=String(L.fromMonth),history=cached.sales.filter(s=>s.monthKey<from);
@@ -1913,6 +1914,9 @@ async function fetchIncremental(cached,info){
   if(SALES.length!==Number(info.salesCount))return false;
   RCA_BY_CODE=new Map(RCAS.map(r=>[r.code,r]));
   for(const sale of SALES){const r=RCA_BY_CODE.get(sale.rca)||{};sale.rcaName=r.name||String(sale.rca??'');sale.supervisor=r.supervisor||'';}
+  // Antes os pedidos em aberto ficavam vazios nesta atualização leve.
+  const pend=PENDING_OPEN_ORDERS;PENDING_OPEN_ORDERS=null;
+  try{await fetchOpenOrders((await pend)||undefined);}catch(error){console.warn('Carteira de pedidos em aberto indisponível.',error);}
   return true;
 }
 async function init(){
@@ -1922,7 +1926,9 @@ async function init(){
       postStage('Abrindo base local…',4);
       const cached=await loadLocalCache();
       if(!PREFER_FRESH&&cached?.sales?.length&&cached?.serverUpdatedAt){
-        restoreLocalCache(cached);READY_FROM_LOCAL=true;emitReady();return;
+        restoreLocalCache(cached);READY_FROM_LOCAL=true;
+        if(!OPEN_ORDERS.length){try{await fetchOpenOrders();if(OPEN_ORDERS.length)saveLocalCache();}catch{}}
+        emitReady();return;
       }
       postStage('Conferindo atualização do servidor…',6);
       try{info=await fetchServerDatasetInfo();}
@@ -3312,6 +3318,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@7ec9f3d9fdd8ce13e3af589250d5be428e18a962/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-4/hmTsaJtIcrm4arBkBFerr9NNf9ikVDnlQZC1E/bxpZRcdaIvU53iAoj1gRt2ht" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@d40839bfe9cd5b22a7a2165c477d732655c2e38b/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-Z6vsVU0W0XM852N5/syWcYsXOpUAyyWnk5s/wL56ger8QP9FXtrOepgYa4GwmO6D" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>

@@ -632,7 +632,7 @@ function queryPage(){
   $('.filterbar')?.classList.toggle('hidden',['history','bi_settings'].includes(state.page));
   if(state.page==='bi_settings'){if(state.user?.perfil!=='ADMIN')return;++state.requestId;destroyCharts();biEnsureEditButton();biSettings();return;}
   if(state.page==='users'){++state.requestId;destroyCharts();$('#pageTitle').textContent='Configurações · Usuários';$('#pageSubtitle').textContent='Perfis, áreas e recortes de informação';setStatus('',false);renderUsers();return;}
-  if(!state.worker||!state.dimensions||state.loadingData){$('#content').innerHTML='';setStatus('Carregando bases comerciais…',true);return;}
+  if(!state.worker||!state.dimensions||state.loadingData){$('#content').innerHTML='';if($('#dataStatus').classList.contains('hidden')||!$('#dataStatusText').textContent)setStatus('Carregando bases comerciais…',true);return;}
   destroyCharts();
   updateHeader();
   setStatus('Atualizando indicadores…',true);
@@ -1421,7 +1421,7 @@ function renderProdutos(p){
   const dep=`<details class="tv-sup" id="mpDepartments"><summary>Departamentos: ${esc(dSummary)} <span aria-hidden="true">▾</span></summary><div class="tv-sup-menu"><fieldset><legend class="sr-only">Departamentos</legend>${dOpts.map(o=>`<label><input type="checkbox" data-mp-department="${esc(o)}" ${dChecked(o)?'checked':''}><span>${esc(o)}</span></label>`).join('')}</fieldset><div class="tv-sup-actions"><button type="button" id="mpDepAll">Marcar todos</button><button type="button" id="mpDepClear">Limpar</button><span id="mpDepNote" aria-live="polite"></span><button type="button" class="primary" id="mpDepApply">Aplicar</button></div></div></details>`;
   const period=mpMonth(ex.month)+(ex.running?' até dia '+ex.cutDay:'');
   const cmp=ex.running?'até o mesmo dia':'mês inteiro';
-  $('#content').innerHTML=`<div class="tv-toolbar mp-toolbar">${sup}${dep}<span class="ov-s mp-period">${esc(period)}${ex.fallback?' · “Todos os meses” não se aplica aqui: mostrando o mês mais recente':''}</span></div>
+  $('#content').innerHTML=`<div class="tv-toolbar mp-toolbar">${sup}${dep}<span class="ov-s mp-period">${esc(period)}${ex.fallback?' · “Todos os meses” não se aplica aqui: mostrando o mês mais recente':''}</span>${canMargin?`<button type="button" class="btn mp-top-xlsx" id="mpTopXlsx" ${ex.serverPending||ex.serverError?'disabled':''} title="Margem por departamento, do maior para o menor">${ex.serverPending?'Carregando margem…':'Baixar Excel de margem'}</button>`:''}</div>
   ${ex.serverPending?'<p class="ov-s mt-loading">Carregando margem, desconto, quantidade e fornecedor do Apps Script… aparecem aqui assim que chegarem.</p>':''}${ex.serverError?`<p class="mp-warn">Margem, desconto, quantidade e fornecedor não carregaram agora (${esc(ex.serverError)}). Os demais números estão corretos; tente “Atualizar bases” ou recarregue a página.</p>`:''}
   <section class="ov-hero mp-hero" aria-label="Mix e Produtos">
     <div class="mp-hero-grid">
@@ -1433,10 +1433,10 @@ function renderProdutos(p){
     </div>
     <p class="ov-hs mp-hero-note">Clientes contados pelo cliente principal. Comparações: ${esc(mpMonth(ex.previousMonth))} e ${esc(mpMonth(ex.lastYearMonth))}, ${esc(cmp)}.</p>
   </section>
+  ${canMargin?'<section class="ov-card mp-mdep" id="mpMarginDept"></section>':''}
   <section class="ov-card mp-groups"><div class="ov-head"><nav class="ct-tabs" aria-label="Agrupar por"><button type="button" data-mp-tab="departments" aria-pressed="${MP.tab==='departments'}">Departamentos</button><button type="button" data-mp-tab="suppliers" aria-pressed="${MP.tab==='suppliers'}">Fornecedores</button></nav><p class="ov-s">variação ${esc(cmp)} · desconto médio = desconto ÷ (faturamento + desconto)</p></div><div class="ov-table-wrap" id="mpGroups"></div></section>
   <section class="ov-card mp-rank"><div class="ov-head"><p class="ov-k">Ranking de produtos</p><input id="mpSearch" class="mp-search" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></div><div class="ov-table-wrap" id="mpRanking"></div><div id="mpRankMore"></div></section>
   <section class="mp-moves" id="mpMoves"></section>
-  ${canMargin?'<section class="ov-card mp-mdep" id="mpMarginDept"></section>':''}
   ${canMargin?'<section class="ov-card mp-matrix" id="mpMatrix"></section>':''}
   <section class="ov-card mp-rcas"><div class="ov-head"><p class="ov-k">Por RCA</p><p class="ov-s">sem Cecé e sem RCAs fora da equipe · penetração = % dos clientes ativos do RCA (comprou nos últimos 89 dias) que compraram o departamento no mês</p></div><div class="ov-table-wrap" id="mpRcas"></div></section>
   <section class="ov-card mp-cross" id="mpCross"></section>
@@ -1444,6 +1444,7 @@ function renderProdutos(p){
   bindTeamsSupervisors();mpBindDepartments();
   $$('[data-mp-tab]').forEach(b=>b.onclick=()=>{MP.tab=b.dataset.mpTab;$$('[data-mp-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));mpDrawGroups();});
   $('#mpSearch').value=MP.query;$('#mpSearch').oninput=e=>{MP.query=e.target.value;mpDrawRanking();};
+  const topX=$('#mpTopXlsx');if(topX)topX.onclick=()=>{if(mpMarginXlsx()){topX.textContent='Excel baixado ✓';setTimeout(()=>{if(topX.isConnected)topX.textContent='Baixar Excel de margem';},2500);}};
   mpDrawGroups();mpDrawRanking();mpDrawMarginDept();mpDrawMoves();mpDrawMatrix();mpDrawRcas();mpDrawCross();
 }
 function mpBindDepartments(){
@@ -1510,13 +1511,27 @@ function xlsxBlob(sheets){
 }
 function downloadBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 // Margem por departamento: em cada departamento, os produtos da maior para a menor margem (para posicionamento).
-function mpDrawMarginDept(){
-  const ex=MP.p?.extras,host=$('#mpMarginDept');if(!ex||!host||!ex.canMargin)return;
+function mpMarginData(){
+  const ex=MP.p?.extras;if(!ex||!ex.canMargin)return null;
   const minRev=Number(MP.mMin||0),pick=MP.mDep||'';
   const all=(ex.ranking||[]).filter(r=>r.margin!=null&&isFinite(r.margin)&&r.revenue>=minRev);
   const deps=new Map();all.forEach(r=>{const k=r.department||'Sem departamento';const o=deps.get(k)||{name:k,rows:[],rev:0,profit:0};o.rows.push(r);o.rev+=r.revenue||0;o.profit+=r.profit||0;deps.set(k,o);});
   const list=[...deps.values()].map(d=>({...d,margin:d.rev>0?d.profit/d.rev*100:null,rows:d.rows.slice().sort((a,b)=>b.margin-a.margin||b.revenue-a.revenue)})).sort((a,b)=>b.rev-a.rev);
-  const shown=pick?list.filter(d=>d.name===pick):list,missing=(ex.ranking||[]).filter(r=>r.margin==null).length;
+  return {ex,minRev,pick,list,shown:pick?list.filter(d=>d.name===pick):list,missing:(ex.ranking||[]).filter(r=>r.margin==null).length};
+}
+function mpMarginXlsx(){
+  const md=mpMarginData();if(!md)return false;const shown=md.shown;
+    const head=['Posição','Código','Produto','Departamento','Fornecedor','ABC','Faturamento','Lucro','Margem','Margem do departamento','Acima/abaixo do departamento','Clientes'].map(v=>({v,s:1}));
+    const line=(d,r,i)=>[{v:i+1,s:4},String(r.code),r.name,d.name,r.supplier||'',r.abc||'',{v:Number(r.revenue)||0,s:2},{v:r.profit==null?'':Number(r.profit),s:2},{v:r.margin/100,s:3},{v:d.margin==null?'':d.margin/100,s:3},d.margin==null?'':(r.margin>=d.margin?'Acima':'Abaixo'),{v:Number(r.clients)||0,s:4}];
+    const widths=[9,12,44,22,26,6,16,15,10,12,14,10];
+    const summary={name:'Resumo',widths:[26,12,16,15,12,12,12],rows:[['Departamento','Produtos','Faturamento','Lucro','Margem','Maior margem','Menor margem'].map(v=>({v,s:1}))].concat(shown.map(d=>[d.name,{v:d.rows.length,s:4},{v:d.rev,s:2},{v:d.profit,s:2},{v:d.margin==null?'':d.margin/100,s:3},{v:d.rows.length?d.rows[0].margin/100:'',s:3},{v:d.rows.length?d.rows[d.rows.length-1].margin/100:'',s:3}]))};
+    const sheets=[summary,{name:'Todos',widths,rows:[head].concat(...shown.map(d=>d.rows.map((r,i)=>line(d,r,i))))}].concat(shown.map(d=>({name:d.name,widths,rows:[head].concat(d.rows.map((r,i)=>line(d,r,i)))})));
+    const per=[state.filters.year,state.filters.month].filter(Boolean).join('-')||'periodo';
+    downloadBlob(xlsxBlob(sheets),'margem-por-departamento-'+per+'.xlsx');return true;
+}
+function mpDrawMarginDept(){
+  const host=$('#mpMarginDept'),md=mpMarginData();if(!md||!host)return;
+  const {ex,minRev,pick,list,shown,missing}=md;
   const block=(d,open)=>{const max=Math.max(1,...d.rows.map(r=>Math.abs(r.margin)));const n=d.rows.length;
     return `<details ${open?'open':''}><summary><b>${esc(d.name)}</b><span>${integer(n)} produto(s)</span><span>margem do departamento ${mpPct(d.margin)}</span><span>maior ${mpPct(d.rows[0]?.margin)} · menor ${mpPct(d.rows[n-1]?.margin)}</span></summary>
     <div class="ov-table-wrap"><table class="ov-table mp-table mp-mtable"><thead><tr><th class="num">#</th><th>Produto</th><th>Fornecedor</th><th>ABC</th><th class="num">Faturamento</th><th class="num">Lucro</th><th class="num">Margem</th><th class="num">Clientes</th></tr></thead><tbody>${d.rows.map((r,i)=>{const low=d.margin!=null&&r.margin<d.margin;return `<tr><td class="num ov-s">${i+1}</td><td><b>${esc(r.name)}</b><small class="ov-s ct-code">Cód. ${esc(r.code)}</small>${i<3&&n>5?' <span class="mp-mtag top">maior margem</span>':''}${i>=n-3&&n>5?' <span class="mp-mtag bot">menor margem</span>':''}</td><td>${esc(r.supplier||'')}</td><td><span class="ex-abc ${r.abc}">${r.abc}</span></td><td class="num">${money(r.revenue,true)}</td><td class="num">${r.profit==null?'—':money(r.profit,true)}</td><td class="num"><span class="mp-mbar"><i class="${low?'low':''}" style="width:${Math.round(Math.abs(r.margin)/max*70)}px"></i><b>${mpPct(r.margin)}</b></span></td><td class="num">${integer(r.clients)}</td></tr>`;}).join('')}</tbody></table></div></details>`;};
@@ -1527,14 +1542,7 @@ function mpDrawMarginDept(){
   ${shown.length?shown.map((d,i)=>block(d,!!pick||i===0)).join(''):'<p class="ov-s">Nenhum produto com margem no recorte.</p>'}`;
   $('#mpMDep').onchange=e=>{MP.mDep=e.target.value;mpDrawMarginDept();};
   $('#mpMMin').onchange=e=>{MP.mMin=Number(e.target.value)||0;mpDrawMarginDept();};
-  $('#mpMXlsx').onclick=()=>{
-    const head=['Posição','Código','Produto','Departamento','Fornecedor','ABC','Faturamento','Lucro','Margem','Margem do departamento','Acima/abaixo do departamento','Clientes'].map(v=>({v,s:1}));
-    const line=(d,r,i)=>[{v:i+1,s:4},String(r.code),r.name,d.name,r.supplier||'',r.abc||'',{v:Number(r.revenue)||0,s:2},{v:r.profit==null?'':Number(r.profit),s:2},{v:r.margin/100,s:3},{v:d.margin==null?'':d.margin/100,s:3},d.margin==null?'':(r.margin>=d.margin?'Acima':'Abaixo'),{v:Number(r.clients)||0,s:4}];
-    const widths=[9,12,44,22,26,6,16,15,10,12,14,10];
-    const summary={name:'Resumo',widths:[26,12,16,15,12,12,12],rows:[['Departamento','Produtos','Faturamento','Lucro','Margem','Maior margem','Menor margem'].map(v=>({v,s:1}))].concat(shown.map(d=>[d.name,{v:d.rows.length,s:4},{v:d.rev,s:2},{v:d.profit,s:2},{v:d.margin==null?'':d.margin/100,s:3},{v:d.rows.length?d.rows[0].margin/100:'',s:3},{v:d.rows.length?d.rows[d.rows.length-1].margin/100:'',s:3}]))};
-    const sheets=[summary,{name:'Todos',widths,rows:[head].concat(...shown.map(d=>d.rows.map((r,i)=>line(d,r,i))))}].concat(shown.map(d=>({name:d.name,widths,rows:[head].concat(d.rows.map((r,i)=>line(d,r,i)))})));
-    const per=[state.filters.year,state.filters.month].filter(Boolean).join('-')||'periodo';
-    downloadBlob(xlsxBlob(sheets),'margem-por-departamento-'+per+'.xlsx');const m=$('#mpMMsg');if(m)m.textContent='Arquivo baixado.';};
+  $('#mpMXlsx').onclick=()=>{const m=$('#mpMMsg');if(mpMarginXlsx()&&m)m.textContent='Arquivo baixado.';};
   $('#mpMCopy').onclick=()=>{const f=v=>v==null?'':String(Math.round(v*100)/100).replace('.',',');const rows=[['Departamento','Posição','Código','Produto','Fornecedor','ABC','Faturamento','Lucro','Margem %','Margem do departamento %','Clientes']];shown.forEach(d=>d.rows.forEach((r,i)=>rows.push([d.name,i+1,r.code,r.name,r.supplier||'',r.abc,f(r.revenue),f(r.profit),f(r.margin),f(d.margin),r.clients])));
     const t=rows.map(r=>r.join('\t')).join('\n'),m=$('#mpMMsg');(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{if(m)m.textContent='Copiado. É só colar no Excel.';},()=>{if(m)m.textContent='Não consegui copiar automaticamente.';});};
 }

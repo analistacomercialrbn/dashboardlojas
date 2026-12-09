@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/f1b166e861f5149a8965b76e36db33595bdefba6/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/681e3e4e480184ba6e150018930c3f6954b660d3/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -1812,7 +1812,7 @@ function rbnSheetsBatch_(id,requests) {
   requests.forEach(q=>{if(q.updateCells){const x=q.updateCells,r=x.range||x.start,s=ss.getSheetById(r.sheetId);if(x.range)s.getRange(r.startRowIndex+1,r.startColumnIndex+1,r.endRowIndex-r.startRowIndex,r.endColumnIndex-r.startColumnIndex).clearContent();else if(x.rows.length)s.getRange(r.rowIndex+1,r.columnIndex+1,x.rows.length,1).setValues(x.rows.map(v=>[v.values[0].userEnteredValue.stringValue]));}else if(q.copyPaste){const x=q.copyPaste,a=x.source,b=x.destination;ss.getSheetById(a.sheetId).getRange(a.startRowIndex+1,1,a.endRowIndex-a.startRowIndex,1).copyTo(ss.getSheetById(b.sheetId).getRange(b.startRowIndex+1,1,b.endRowIndex-b.startRowIndex,1),{contentsOnly:true});}else throw new Error('Operação de preparação não suportada.');});
 }
 
-function rbnWriteRecords_(ss,sheet,start,records){for(let i=0;i<records.length;i+=2000)rbnSheetsBatch_(ss.getId(),[{updateCells:{start:{sheetId:sheet.getSheetId(),rowIndex:start+i,columnIndex:0},rows:records.slice(i,i+2000).map(v=>({values:[{userEnteredValue:{stringValue:v}}]})),fields:'userEnteredValue'}}]);}
+function rbnWriteRecords_(ss,sheet,start,records){for(let i=0;i<records.length;i+=10000)sheet.getRange(start+i+1,1,Math.min(10000,records.length-i),1).setValues(records.slice(i,i+10000).map(v=>[v]));}
 
 function rbnHistoryRuns_(rows,fromMonth) {
   const runs=[];
@@ -1828,22 +1828,41 @@ function refreshDataset_(){
     if(rbnLoadState_('RBN_SALES_JOB')){rbnScheduleContinuation_();return {ok:true,pending:true,message:'Sincronizando vendas antes do cache.'};}
     let st=rbnLoadState_('RBN_CACHE_JOB');const cache=SpreadsheetApp.openById(CFG.cacheSpreadsheetId);
     if(st&&st.signature!==sourceSignature_()){rbnClearState_('RBN_CACHE_JOB');st=null;}
+    // Preparação em partes, cada uma salva ao terminar: a planilha do painel ficou grande e fazer tudo
+    // de uma vez passou a estourar o limite de 6 minutos do Google (a rodada era cortada e recomeçava sempre).
+    const log=(etapa,t0)=>console.log(JSON.stringify({painel:etapa,ms:Date.now()-t0,totalMs:Date.now()-started}));
     if(!st){
-      rbnStatus_('Preparando dados recentes');const aux=readAuxiliary_(),info=datasetInfo_(),from=previousMonthKey_(new Date()),sourceName=p.getProperty('SNAPSHOT_SHEET_NAME')||'DATASET',old=cache.getSheetByName(sourceName);
+      rbnStatus_('Preparando dados recentes (1/3: vendas faturadas)');let t0=Date.now();
+      const aux=readAuxiliary_(),info=datasetInfo_(),from=previousMonthKey_(new Date()),sourceName=p.getProperty('SNAPSHOT_SHEET_NAME')||'DATASET',old=cache.getSheetByName(sourceName);
       if(p.getProperty('SNAPSHOT_DATE_BASIS')!=='invoice'||!info.exists||!old)throw new Error('Histórico precisa estar previamente inicializado por faturamento.');
-      const layout=JSON.parse(p.getProperty('RBN_CACHE_LAYOUT')||'null');const history=layout&&layout.sheet===sourceName&&layout.fromMonth===from&&layout.recordCount===info.recordCount?{runs:layout.historyCount?[{source:1+layout.headLength,target:0,length:layout.historyCount}]:[],count:layout.historyCount,latest:layout.historyLatest}:rbnHistoryRuns_(old.getRange(2,1,Math.min(info.recordCount,old.getLastRow()-1),1).getValues(),from);const recent=buildRecentSalesRecords_(aux,from),entries=buildOrderEntries_(aux,from),head=[];
+      const layout=JSON.parse(p.getProperty('RBN_CACHE_LAYOUT')||'null');const history=layout&&layout.sheet===sourceName&&layout.fromMonth===from&&layout.recordCount===info.recordCount?{runs:layout.historyCount?[{source:1+layout.headLength,target:0,length:layout.historyCount}]:[],count:layout.historyCount,latest:layout.historyLatest}:rbnHistoryRuns_(old.getRange(2,1,Math.min(info.recordCount,old.getLastRow()-1),1).getValues(),from);
+      log('historico',t0);t0=Date.now();
+      const recent=buildRecentSalesRecords_(aux,from),head=[];log('vendasRecentes',t0);t0=Date.now();
       aux.rcas.forEach(v=>head.push(JSON.stringify({type:'rca',value:v})));aux.goals.forEach(v=>head.push(JSON.stringify({type:'goal',value:v})));aux.clients.forEach(v=>head.push(JSON.stringify({type:'client',value:v})));
       let latest=history.latest;const totals={};recent.records.forEach(raw=>{const v=JSON.parse(raw).value;if(!latest||v.date>latest)latest=v.date;const k=v.monthKey;if(!totals[k])totals[k]={itens:0,valor:0};totals[k].itens++;totals[k].valor+=v.value;});
       if(!history.count&&!recent.records.length)throw new Error('Nenhuma venda válida; cache anterior preservado.');
-      const salesCount=history.count+recent.records.length,tail=recent.records.concat([JSON.stringify({type:'meta',value:{latest:latest,validCount:salesCount}})],entries.records),targetName=sourceName==='DATASET_A'?'DATASET_B':'DATASET_A';let target=cache.getSheetByName(targetName);if(!target)target=cache.insertSheet(targetName);
-      const count=head.length+history.count+tail.length;if(target.getMaxRows()<count+1)target.insertRowsAfter(target.getMaxRows(),count+1-target.getMaxRows());
-      rbnSheetsBatch_(cache.getId(),[{updateCells:{range:{sheetId:target.getSheetId(),startRowIndex:0,endRowIndex:target.getMaxRows(),startColumnIndex:0,endColumnIndex:1},fields:'userEnteredValue'}}]);
-      rbnWriteRecords_(cache,target,0,['NDJSON'].concat(head));rbnWriteRecords_(cache,target,1+head.length+history.count,tail);
-      const open=p.getProperty('OPEN_ORDERS_SHEET_NAME')||'OPEN_ORDERS';st={sourceName:sourceName,targetName:targetName,targetOpen:open==='OPEN_ORDERS_A'?'OPEN_ORDERS_B':'OPEN_ORDERS_A',signature:sourceSignature_(),fromMonth:from,headLength:head.length,history:history,runsDone:0,latest:latest,salesCount:salesCount,recordCount:count,totals:totals,startedAt:new Date(started).toISOString()};
-      rbnSaveState_('RBN_CACHE_JOB',st);rbnStatus_('Copiando histórico consolidado');rbnScheduleContinuation_();console.log('Cache preparado: '+JSON.stringify({recordCount:count,history:history.count,written:head.length+tail.length,durationMs:Date.now()-started}));return {ok:true,pending:true,message:'Dados recentes preparados; histórico em conclusão.'};
+      const salesCount=history.count+recent.records.length,targetName=sourceName==='DATASET_A'?'DATASET_B':'DATASET_A';let target=cache.getSheetByName(targetName);if(!target)target=cache.insertSheet(targetName);
+      const need=head.length+salesCount+2;if(target.getMaxRows()<need)target.insertRowsAfter(target.getMaxRows(),need-target.getMaxRows());
+      target.getRange(1,1,target.getMaxRows(),1).clearContent();log('limpeza',t0);t0=Date.now();
+      rbnWriteRecords_(cache,target,0,['NDJSON'].concat(head));rbnWriteRecords_(cache,target,1+head.length+history.count,recent.records);log('gravacaoVendas',t0);
+      const open=p.getProperty('OPEN_ORDERS_SHEET_NAME')||'OPEN_ORDERS';
+      st={phase:'entries',sourceName:sourceName,targetName:targetName,targetOpen:open==='OPEN_ORDERS_A'?'OPEN_ORDERS_B':'OPEN_ORDERS_A',signature:sourceSignature_(),fromMonth:from,headLength:head.length,history:history,runsDone:0,latest:latest,salesCount:salesCount,totals:totals,startedAt:new Date(started).toISOString()};
+      rbnSaveState_('RBN_CACHE_JOB',st);
+      if(Date.now()-started>150000){rbnStatus_('Preparando dados recentes (2/3: pedidos digitados)');rbnScheduleContinuation_();return {ok:true,pending:true,message:'Vendas recentes gravadas; pedidos na próxima rodada.'};}
+    }
+    if(st.phase==='entries'){
+      rbnStatus_('Preparando dados recentes (2/3: pedidos digitados)');const t0=Date.now();
+      const target=cache.getSheetByName(st.targetName);if(!target)throw new Error('Cache de preparação ausente.');
+      const entries=buildOrderEntries_(readAuxiliary_(),st.fromMonth),tail=[JSON.stringify({type:'meta',value:{latest:st.latest,validCount:st.salesCount}})].concat(entries.records);
+      const start=1+st.headLength+st.salesCount,count=st.headLength+st.salesCount+tail.length;
+      if(target.getMaxRows()<count+1)target.insertRowsAfter(target.getMaxRows(),count+1-target.getMaxRows());
+      rbnWriteRecords_(cache,target,start,tail);log('pedidosDigitados',t0);
+      st.recordCount=count;delete st.phase;rbnSaveState_('RBN_CACHE_JOB',st);rbnStatus_('Copiando histórico consolidado (3/3)');
+      if(Date.now()-started>150000){rbnScheduleContinuation_();return {ok:true,pending:true,message:'Dados recentes preparados; histórico em conclusão.'};}
     }
     const source=cache.getSheetByName(st.sourceName),target=cache.getSheetByName(st.targetName);if(!source||!target)throw new Error('Cache de preparação ausente.');
     while(st.runsDone<st.history.runs.length){const runs=st.history.runs.slice(st.runsDone,st.runsDone+40);rbnSheetsBatch_(cache.getId(),runs.map(r=>({copyPaste:{source:{sheetId:source.getSheetId(),startRowIndex:r.source,endRowIndex:r.source+r.length,startColumnIndex:0,endColumnIndex:1},destination:{sheetId:target.getSheetId(),startRowIndex:1+st.headLength+r.target,endRowIndex:1+st.headLength+r.target+r.length,startColumnIndex:0,endColumnIndex:1},pasteType:'PASTE_VALUES'}})));st.runsDone+=runs.length;rbnSaveState_('RBN_CACHE_JOB',st);if(Date.now()-started>180000){rbnScheduleContinuation_();return {ok:true,pending:true};}}
+    if(Date.now()-started>240000){rbnScheduleContinuation_();return {ok:true,pending:true};}
     rbnStatus_('Atualizando pedidos em aberto');const opened=refreshOpenOrdersCache_(readAuxiliary_(),st.targetOpen,true);SpreadsheetApp.flush();if(st.signature!==sourceSignature_())throw new Error('Origem mudou durante o processamento; cache anterior preservado.');
     const updatedAt=new Date().toISOString();Object.keys(st.totals).forEach(k=>st.totals[k].valor=Math.round(st.totals[k].valor*100)/100);
     p.setProperties({SNAPSHOT_DATE_BASIS:'invoice',SNAPSHOT_SHEET_NAME:st.targetName,OPEN_ORDERS_SHEET_NAME:st.targetOpen,SNAPSHOT_UPDATED_AT:updatedAt,OPEN_ORDERS_UPDATED_AT:updatedAt,SNAPSHOT_LATEST_DATE:st.latest,SNAPSHOT_SALES_COUNT:String(st.salesCount),SNAPSHOT_RECORD_COUNT:String(st.recordCount),SNAPSHOT_RECENT_TOTALS:JSON.stringify(st.totals),AUTO_REFRESH_SOURCE_SIGNATURE:st.signature,RBN_CACHE_LAYOUT:JSON.stringify({sheet:st.targetName,fromMonth:st.fromMonth,recordCount:st.recordCount,headLength:st.headLength,historyCount:st.history.count,historyLatest:st.history.latest})},false);p.deleteProperty('VENDAS_RBN_CACHE_PENDENTE');p.deleteProperty('VENDAS_RBN_ULTIMO_ERRO_CACHE');rbnClearState_('RBN_CACHE_JOB');rbnStatus_('Atualizado');
@@ -1857,13 +1876,13 @@ function sincronizarVendasRbn_(){
   const started=Date.now();
   const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))return {ok:true,pending:true};const p=PropertiesService.getScriptProperties();let st=null;
   try{
-    // Antes: esperava a atualização do painel terminar, e o painel esperava as vendas — as duas ficavam presas.
-    // Agora as vendas têm prioridade: a cópia do painel pela metade (aba alternativa) é descartada e refeita no fim.
-    if(rbnLoadState_('RBN_CACHE_JOB')){rbnClearState_('RBN_CACHE_JOB');p.setProperty('VENDAS_RBN_CACHE_PENDENTE','1');}
+    // As vendas têm prioridade: a cópia do painel pela metade é descartada e refeita no fim.
+    // Antes isso acontecia a cada minuto, mesmo sem vendas novas, e a atualização do painel recomeçava sem parar.
+    // Agora só descarta quando chega de fato um novo pedido de sincronização.
     const cfg=rbnConfig_();st=rbnLoadState_('RBN_SALES_JOB');
-    if(!st){const jobs=(rbnApi_(cfg,'acao=jobs').jobs||[]).filter(j=>Number(j.tentativas||0)<3).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));if(!jobs.length)return {ok:true,pendentes:0};const job=jobs[0];rbnApi_(cfg,'',{acao:'iniciar',id:job.id});st={job:job,periods:rbnPeriods_(job.periodo_inicio,job.periodo_fim),done:0,results:[]};rbnSaveState_('RBN_SALES_JOB',st);}
+    if(!st){const jobs=(rbnApi_(cfg,'acao=jobs').jobs||[]).filter(j=>Number(j.tentativas||0)<3).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));if(!jobs.length)return {ok:true,pendentes:0};if(rbnLoadState_('RBN_CACHE_JOB')){rbnClearState_('RBN_CACHE_JOB');p.setProperty('VENDAS_RBN_CACHE_PENDENTE','1');}const job=jobs[0];rbnApi_(cfg,'',{acao:'iniciar',id:job.id});st={job:job,periods:rbnPeriods_(job.periodo_inicio,job.periodo_fim),done:0,results:[]};rbnSaveState_('RBN_SALES_JOB',st);}
     if(st.failed)throw new Error('Sincronização pausada para revisão: '+st.failed);
-    if(st.done<st.periods.length){const period=st.periods[st.done];rbnStatus_('Sincronizando '+period.inicio.slice(0,7));rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});const result=rbnExecutarJob_(cfg,Object.assign({},st.job,{periodo_inicio:period.inicio,periodo_fim:period.fim,allowEmpty:true,adiarDatasPedidos:true}));st.results.push(result);st.done++;rbnSaveState_('RBN_SALES_JOB',st);rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});}
+    let monthsNow=0;while(st.done<st.periods.length&&(monthsNow++===0||Date.now()-started<120000)){const period=st.periods[st.done];rbnStatus_('Sincronizando '+period.inicio.slice(0,7));rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});const result=rbnExecutarJob_(cfg,Object.assign({},st.job,{periodo_inicio:period.inicio,periodo_fim:period.fim,allowEmpty:true,adiarDatasPedidos:true}));st.results.push(result);st.done++;rbnSaveState_('RBN_SALES_JOB',st);rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});}
     if(st.done<st.periods.length||Date.now()-started>90000){rbnScheduleContinuation_();return {ok:true,pending:true,completedMonths:st.done,totalMonths:st.periods.length};}
     if(!st.datasConcluidas){
       rbnStatus_('Atualizando datas dos pedidos');
