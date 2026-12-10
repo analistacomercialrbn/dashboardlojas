@@ -1487,7 +1487,8 @@ function rbnExecutarJob_(cfg,job) {
     found.forEach(x=>{if(x!==selected||x.ano!==item.ano)retire(x,'Chave substituída/duplicada na importação');});
   });
   VENDAS_RBN_CFG.anos.forEach(year=>byYear[year].changes.forEach(c=>{if(c.reason){archive.push([job.id,new Date().toISOString(),c.reason,year,c.row].concat(c.old.slice(0,20)));c.valores[10]=marker;summary.revisar++;}}));
-  if(Date.now()-started>240000)throw new Error('Tempo insuficiente antes da gravação; nenhuma linha alterada.');
+  // job.prazo: quando outro mês já rodou nesta mesma rodada, o limite conta desde o início da rodada.
+  if(Date.now()>(job.prazo||started+240000))throw Object.assign(new Error('Tempo insuficiente antes da gravação; nenhuma linha alterada.'),{semTempo:!!job.prazo});
   if(archive.length){let review=ss.getSheetByName('SYNC_REVISAO');if(!review){review=ss.insertSheet('SYNC_REVISAO');review.getRange(1,1,1,25).setValues([['JOB_ID','ARQUIVADO_EM','MOTIVO','ANO_ORIGEM','LINHA_ORIGEM'].concat(VENDAS_RBN_CFG.colunas)]);}const end=review.getLastRow()+archive.length;if(end>review.getMaxRows())review.insertRowsAfter(review.getMaxRows(),end-review.getMaxRows());review.getRange(review.getLastRow()+1,1,archive.length,25).setValues(archive);}
   VENDAS_RBN_CFG.anos.forEach(year=>{
     const state=byYear[year],dirty=new Map();
@@ -1882,7 +1883,7 @@ function sincronizarVendasRbn_(){
     const cfg=rbnConfig_();st=rbnLoadState_('RBN_SALES_JOB');
     if(!st){const jobs=(rbnApi_(cfg,'acao=jobs').jobs||[]).filter(j=>Number(j.tentativas||0)<3).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));if(!jobs.length)return {ok:true,pendentes:0};if(rbnLoadState_('RBN_CACHE_JOB')){rbnClearState_('RBN_CACHE_JOB');p.setProperty('VENDAS_RBN_CACHE_PENDENTE','1');}const job=jobs[0];rbnApi_(cfg,'',{acao:'iniciar',id:job.id});st={job:job,periods:rbnPeriods_(job.periodo_inicio,job.periodo_fim),done:0,results:[]};rbnSaveState_('RBN_SALES_JOB',st);}
     if(st.failed)throw new Error('Sincronização pausada para revisão: '+st.failed);
-    let monthsNow=0;while(st.done<st.periods.length&&(monthsNow++===0||Date.now()-started<120000)){const period=st.periods[st.done];rbnStatus_('Sincronizando '+period.inicio.slice(0,7));rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});const result=rbnExecutarJob_(cfg,Object.assign({},st.job,{periodo_inicio:period.inicio,periodo_fim:period.fim,allowEmpty:true,adiarDatasPedidos:true}));st.results.push(result);st.done++;rbnSaveState_('RBN_SALES_JOB',st);rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});}
+    let monthsNow=0;while(st.done<st.periods.length&&(monthsNow++===0||Date.now()-started<60000)){const period=st.periods[st.done];rbnStatus_('Sincronizando '+period.inicio.slice(0,7));rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});let result;try{result=rbnExecutarJob_(cfg,Object.assign({},st.job,{periodo_inicio:period.inicio,periodo_fim:period.fim,allowEmpty:true,adiarDatasPedidos:true},monthsNow>1?{prazo:started+240000}:{}));}catch(e){if(e&&e.semTempo){rbnScheduleContinuation_();return {ok:true,pending:true,completedMonths:st.done,totalMonths:st.periods.length};}throw e;}st.results.push(result);st.done++;rbnSaveState_('RBN_SALES_JOB',st);rbnApi_(cfg,'',{acao:'heartbeat',id:st.job.id});}
     if(st.done<st.periods.length||Date.now()-started>90000){rbnScheduleContinuation_();return {ok:true,pending:true,completedMonths:st.done,totalMonths:st.periods.length};}
     if(!st.datasConcluidas){
       rbnStatus_('Atualizando datas dos pedidos');
