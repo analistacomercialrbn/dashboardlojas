@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/64746922512d064dbb05e3258bf156284ac11e44/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/0406e501daf60b73da6971728f16d1bd0fcf03d3/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -5387,6 +5387,17 @@ function teamsCalendar_(month,lastBilled,today,extra=[]) {
     closed:month<current,future,holidays:[...holidays].filter(day=>day.startsWith(month)).sort()};
 }
 
+// Vários meses: soma os dias úteis de cada mês. A projeção leva o período todo no mesmo ritmo.
+function teamsCalendarMulti_(monthKeys,monthlyList,today,extra=[]) {
+  const parts=monthKeys.map((key,i)=>teamsCalendar_(key,monthlyList[i].lastBilled,today,extra));
+  const sum=name=>parts.reduce((total,part)=>total+(Number(part[name])||0),0);
+  const total=sum('total'),elapsed=sum('elapsed'),closed=parts.every(part=>part.closed),future=parts.every(part=>part.future);
+  const last=parts[parts.length-1],cutoff=parts.map(part=>part.cutoff||'').sort().pop()||'';
+  return {month:last.month,months:monthKeys,multi:true,start:parts[0].start,end:last.end,cutoff,lastBilled:parts.map(part=>part.lastBilled||'').sort().pop()||'',
+    total,elapsed,remaining:total-elapsed,remainingToday:sum('remainingToday'),factor:closed?1:future||!elapsed?null:total/elapsed,
+    closed,future,holidays:[].concat(...parts.map(part=>part.holidays))};
+}
+
 function teamsReference_(month) {
   const ss=SpreadsheetApp.openById(CFG.auxiliarySpreadsheetId),holidays=[],goals=[];
   const holidaySheet=ss.getSheetByName('FERIADOS');
@@ -5505,9 +5516,13 @@ function teamsGroupMap_(aux) {
 
 function teamsView_(user,payload) {
   if(!['ADMIN','DIRETOR','GERENTE','SUPERVISOR','RCA'].includes(user.perfil))throw new Error('Seu perfil não tem acesso à visão de equipes.');
-  const f=payload.filters||{},year=Number(f.year),monthNumber=Number(f.month);
-  if(!CFG.years.map(Number).includes(year)||!Number.isInteger(monthNumber)||monthNumber<1||monthNumber>12)throw new Error('Selecione um ano e um mês para comparar as equipes.');
-  const month=year+'-'+String(monthNumber).padStart(2,'0'),today=centralToday_('America/Fortaleza');
+  const f=payload.filters||{},year=Number(f.year);
+  // Vários meses no filtro: f.month vem 'Todos' e f.months traz a lista. Um mês só continua como sempre.
+  const pickedMonths=[...new Set((Array.isArray(f.months)?f.months:[]).map(Number).filter(n=>Number.isInteger(n)&&n>=1&&n<=12))].sort((a,b)=>a-b);
+  const monthNumbers=f.month&&f.month!=='Todos'?[Number(f.month)]:pickedMonths.length>1?pickedMonths:[];
+  if(!CFG.years.map(Number).includes(year)||!monthNumbers.length||monthNumbers.some(n=>!Number.isInteger(n)||n<1||n>12))throw new Error('Selecione um ano e um ou mais meses para comparar as equipes.');
+  const monthKeys=monthNumbers.map(n=>year+'-'+String(n).padStart(2,'0')),multiMonth=monthKeys.length>1,monthSet=new Set(monthKeys);
+  const month=monthKeys[monthKeys.length-1],today=centralToday_('America/Fortaleza');
   const aux=readAuxiliary_(),reference=teamsReference_(month),departments=teamsList_(f.department),supervisors=teamsList_(f.supervisor),sellers=teamsList_(f.rca);
   const ufs=teamsList_(f.uf).map(norm_),city=teamsList_(f.city).map(norm_),region=teamsList_(f.region).map(norm_);
   // Filtro de fornecedor: só as vendas dos produtos desse fornecedor. Não existe meta por fornecedor, então a meta fica em branco.
@@ -5531,14 +5546,15 @@ function teamsView_(user,payload) {
   const groupCounts=Object.fromEntries(['other','health'].map(key=>[key,aux.rcas.filter(person=>activeAllowed(person.code)&&groups.get(String(person.code))===key).length]));
   const canMargin=['ADMIN','DIRETOR','GERENTE'].includes(user.perfil);
   const version=SCRIPT_PROPS.getProperty('SNAPSHOT_UPDATED_AT')||'';
-  const key='TEAMS_VIEW_V4_'+digestHex_(JSON.stringify([month,today,version,f,group,user.login,user.perfil,user.accessVersion,user.supervisor,user.cod_rca,aux.goals,reference,
+  const key='TEAMS_VIEW_V4_'+digestHex_(JSON.stringify([monthKeys,today,version,f,group,user.login,user.perfil,user.accessVersion,user.supervisor,user.cod_rca,aux.goals,reference,
     aux.rcas.map(person=>[person.code,person.name,person.supervisor,person.active,groups.get(String(person.code))])])).slice(0,40);
   const cache=CacheService.getScriptCache(),saved=centralCacheRead_(cache,key);
   if(saved)return saved;
   const buckets=new Map(),overall=teamsBucket_(),bySupervisor=new Map(),byTeam=new Map(),depsByRca=new Map();
   for(const rca of aux.rcas)if(sellerAllowed(rca.code))buckets.set(String(rca.code),teamsBucket_());
-  const monthly=teamsSalesMonth_(month,version,today),lastBilled=monthly.lastBilled;
-  for(const sale of monthly.records){
+  const monthlyList=monthKeys.map(key=>teamsSalesMonth_(key,version,today));
+  const lastBilled=monthlyList.map(x=>x.lastBilled||'').sort().pop()||'';
+  for(const sale of [].concat(...monthlyList.map(x=>x.records))){
     const rca=sale.rca;
     if(!sellerAllowed(rca))continue;
     if(departments.length&&!departments.includes(sale.department)||ufs.length&&!ufs.includes(sale.uf)||city.length&&!city.includes(norm_(sale.city)))continue;
@@ -5554,13 +5570,14 @@ function teamsView_(user,payload) {
       teamsAddSale_(bySupervisor.get(sup),sale);teamsAddSale_(byTeam.get(team),sale);
     }
   }
-  const calendar=teamsCalendar_(month,lastBilled,today,reference.holidays);
+  const calendar=multiMonth?teamsCalendarMulti_(monthKeys,monthlyList,today,reference.holidays):teamsCalendar_(month,monthlyList[0].lastBilled,today,reference.holidays);
   const rows=[...buckets].map(([code,bucket])=>{
     const person=catalog.get(code)||{},actual=teamsMetrics_(bucket,canMargin);
-    const values=aux.goals.filter(goal=>goal.monthKey===month&&String(goal.rca)===code&&(!departments.length||departments.includes(goal.department)));
+    const values=aux.goals.filter(goal=>monthSet.has(goal.monthKey)&&String(goal.rca)===code&&(!departments.length||departments.includes(goal.department)));
     const revenueGoal=values.length?values.reduce((sum,goal)=>sum+goal.value,0):null;
     const goals={revenue:revenueGoal>0&&!supplierProducts?revenueGoal:null,clients:null,mix:null,margin:null,ticket:null};
-    for(const indicator of ['clients','mix','margin','ticket']){
+    // Metas de positivação, mix, margem e ticket são de um mês; com vários meses elas não somam, então ficam em branco.
+    if(!multiMonth)for(const indicator of ['clients','mix','margin','ticket']){
       const goalsInScope=reference.goals.filter(goal=>String(goal.rca)===code&&goal.indicator===indicator&&
         (departments.length?departments.length===1&&departments.includes(goal.department):!goal.department));
       if(goalsInScope.length===1)goals[indicator]=goalsInScope[0].value;
