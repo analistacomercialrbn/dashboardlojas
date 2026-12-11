@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/fd4b50311dd7012de6152ee7a77309646e00971d/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/b8a7e7ac90da1112f108f54c77f17fdc178d18b5/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -313,6 +313,10 @@ function doGet() {
       status='origem';
     }else status='cache';
     timing.mark('interface');
+    // Endereço da Central, para o botão Sair poder reabrir a tela de entrada do zero.
+    let appUrl='';try{appUrl=ScriptApp.getService().getUrl()||'';}catch(error){}
+    const urlScript='<script>window.CENTRAL_APP_URL='+JSON.stringify(appUrl).replace(/</g,'\\u003c')+';</script>';
+    html=html.indexOf('</head>')>=0?html.replace('</head>',urlScript+'</head>'):urlScript+html;
     return HtmlService.createHtmlOutput(html).setTitle('Central Rebanho · Comercial e Logística').addMetaTag('viewport','width=device-width, initial-scale=1, viewport-fit=cover');
   }finally{
     timing.finish(status);
