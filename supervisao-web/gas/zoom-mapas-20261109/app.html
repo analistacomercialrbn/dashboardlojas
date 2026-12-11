@@ -1290,6 +1290,14 @@ body.ov-exporting .tv-scope{display:block}
 .tv-deps td.tv-dep-cell .tv-dep-line b{display:inline}
 .tv-deps .tv-dep-totcol{position:sticky;right:0;z-index:1;background:#f6f8fc;box-shadow:-1px 0 0 #e2e7f0}
 .tv-deps thead th.tv-dep-totcol{background:#fff}
+/* Departamentos: a coluna RCA fica só do tamanho do nome e as colunas de departamento dividem o resto da largura. */
+.tv-deps thead th:first-child,.tv-deps td.tv-dep-name{width:1%;white-space:nowrap}
+.tv-deps th.num,.tv-deps td.tv-dep-cell{width:auto}
+.tv-deps td.tv-dep-cell{padding:8px 12px}
+.tv-deps td.tv-dep-cell .tv-dep-line b{font-size:13.5px}
+.tv-deps td.tv-dep-cell .tv-dep-pct{font-size:12.5px}
+.tv-deps .tv-dep-bar{height:6px}
+.tv-dep-cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .tv-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:10px 0 2px}
 .tv-foot .ov-s{font-size:11.5px}
 .tv-empty{padding:14px 4px}
