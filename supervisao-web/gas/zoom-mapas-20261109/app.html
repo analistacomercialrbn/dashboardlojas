@@ -1269,6 +1269,27 @@ body.ov-exporting .tv-scope{display:block}
 .tv-deps td.is-total{background:#f6f8fc}
 .tv-deps tfoot td{border-top:2px solid #e2e7f0;border-bottom:0;background:#f6f8fc}
 .tv-deps tfoot td.tv-dep-name{background:#f6f8fc}
+/* Tela inteira no computador: a Central usa toda a largura disponível. */
+.main{max-width:none!important}
+@media (min-width:1200px){.main{padding-left:clamp(18px,1.6vw,32px);padding-right:clamp(18px,1.6vw,32px)}}
+.teams-view,.formation-workspace-v2{max-width:none}
+/* Aba Departamentos: cartões por departamento, células mais baixas com barra até a meta e Total sempre à vista. */
+.tv-dep-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin:0 0 16px}
+.tv-dep-card{background:#fff;border:1px solid #e2e7f0;border-radius:14px;padding:12px 14px;cursor:pointer}
+.tv-dep-card:hover{border-color:#9fb3d9}
+.tv-dep-card .ov-k{margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-dep-card-v{margin:0 0 6px;font-size:20px;font-weight:800;color:#223d75}
+.tv-dep-card .tv-hs{margin:6px 0 0}
+.tv-dep-bar{display:block;height:5px;border-radius:3px;background:#edf1f7;overflow:hidden;margin:3px 0 2px}
+.tv-dep-bar s{display:block;height:100%;border-radius:3px;background:#c3cbd8;text-decoration:none}
+.tv-dep-bar.tone-green s{background:#23a570}.tv-dep-bar.tone-yellow s{background:#d6a51f}.tv-dep-bar.tone-red s{background:#cd5b58}
+.tv-deps{width:100%}
+.tv-deps th.num{max-width:none}
+.tv-deps td.tv-dep-cell{min-width:118px}
+.tv-deps .tv-dep-line{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.tv-deps td.tv-dep-cell .tv-dep-line b{display:inline}
+.tv-deps .tv-dep-totcol{position:sticky;right:0;z-index:1;background:#f6f8fc;box-shadow:-1px 0 0 #e2e7f0}
+.tv-deps thead th.tv-dep-totcol{background:#fff}
 .tv-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:10px 0 2px}
 .tv-foot .ov-s{font-size:11.5px}
 .tv-empty{padding:14px 4px}
@@ -3367,6 +3388,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@4f6264ccfa1a32974670bae215f5f19dd835e43e/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-9K7Wp9cU2tBB1Mmg7XP1DVp6fl2llTPPasMXrSje8fMLJOka6LNaNhL60kXJ/f0Z" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@a9a6b98c362c5e9e621c25616031cfbc24947ced/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-JI7T02mJpE2zWfCncx4T4kRA9pasMXkDF2l2fPEWPSrHEjaxcVuloD7hU8KSaG0a" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
