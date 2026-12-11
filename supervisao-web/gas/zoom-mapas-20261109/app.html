@@ -1531,7 +1531,32 @@ body.ov-exporting .cd-map .leaflet-control-container{display:none}.cd-owner-tabl
 @media(max-width:1199px){.mt-hero-grid{grid-template-columns:1fr 1fr 1fr}.mt-hero-grid>.is-main{grid-column:1/-1}.mt-two{grid-template-columns:1fr}.mt-acc-row{grid-template-columns:1fr 1fr 1fr}}
 @media(max-width:560px){.mt-hv-lg{font-size:32px}.mt-hero-grid{grid-template-columns:1fr 1fr;gap:14px}.mt-acc-row{grid-template-columns:1fr 1fr}.mt-acc-row>div{border-left:0;padding-left:0}.mt-chart{height:260px}.mt-period{margin-left:0}}
 </style>
-<style id="proj-open-style">.proj-open-toggle{white-space:nowrap}body.ct-page .proj-open-toggle,body.mp-page .proj-open-toggle,body.cd-page .proj-open-toggle{display:none!important}</style></head>
+<style id="xf-style">
+/* Filtro cruzado: faixa "Filtrado por" e itens clicáveis */
+.xf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:-8px 0 14px;padding:0 2px;font-size:12px;color:#5b6b82}
+.xf-title{font-weight:700;color:#223d75;font-size:11.5px}
+.xf-chip{display:inline-flex;align-items:center;gap:5px;background:#eef3fb;border:1px solid #c9d7ee;color:#1f3354;border-radius:999px;padding:3px 4px 3px 10px;font-weight:600}
+.xf-chip.is-click{background:#223d75;border-color:#223d75;color:#fff}
+.xf-chip small{font-weight:500;opacity:.75;font-size:10.5px}
+.xf-chip button{border:0;background:transparent;color:inherit;font-size:15px;line-height:1;width:20px;height:20px;border-radius:50%;cursor:pointer;padding:0}
+.xf-chip button:hover{background:rgba(255,255,255,.25)}
+.xf-chip:not(.is-click) button:hover{background:#dbe5f5}
+.xf-clear{border:1px solid #d8e0ea;background:#fff;color:#223d75;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer}
+.xf-clear:hover{background:#eef3fa}
+.xf-hint{color:#8593a7;font-size:11px}
+.xf-hint-only{padding:2px 0}
+.xf-note{color:#b45309;font-size:11.5px;font-weight:600}
+.xf-item{cursor:pointer;transition:opacity .15s,background-color .15s}
+tr.xf-item:hover>td,td.xf-item:hover,.xf-item:hover{background-color:#f1f5fc}
+.xf-item:focus-visible{outline:2px solid #4a72d1;outline-offset:1px}
+.xf-on,tr.xf-on>td{background-color:#e3ecfa!important}
+td.xf-on,span.xf-on{box-shadow:inset 3px 0 0 #223d75}
+tr.xf-on>td:first-child{box-shadow:inset 3px 0 0 #223d75}
+.xf-dim{opacity:.45}
+tr.xf-dim{opacity:.55}
+td.xf-dim{opacity:1;color:#94a3b8}
+@media print{.xf-bar{display:none!important}}
+</style><style id="proj-open-style">.proj-open-toggle{white-space:nowrap}body.ct-page .proj-open-toggle,body.mp-page .proj-open-toggle,body.cd-page .proj-open-toggle{display:none!important}</style></head>
 <body>
   <div id="loginView" class="login-shell hidden">
     <div class="login-card">
@@ -3065,7 +3090,7 @@ async function carteiraV2(f){
     const risk=days>=60&&days<90,short=days>=90&&days<180;
     if(risk){T.risk++;r.risk++;}
     if(risk||short){T.valueAtRisk+=avg12;r.valueAtRisk+=avg12;}
-    const item={id:String(id),name:reg?.name||directory.get(id)?.name||'Cliente '+String(id),rcaName:info?.name||(owner==null?'Sem RCA':'RCA '+owner),supervisor:info?supervisor:'—',orphan,
+    const item={id:String(id),name:reg?.name||directory.get(id)?.name||'Cliente '+String(id),rcaName:info?.name||(owner==null?'Sem RCA':'RCA '+owner),rca:owner==null?null:String(owner),supervisor:info?supervisor:'—',orphan,
       city:last.city?String(last.city)+(last.uf?' · '+last.uf:''):'',last:last.date.toISOString(),days,lastValue:lastDayValue,avg12};
     if(!bought&&last.date.getTime()>=from3)lists.pending.push(item);
     if(risk)lists.risk.push(item);
@@ -3342,6 +3367,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@e22f9415cc6c088354a0724bd4a563c45c61ec0e/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-VN8B5GtQOPwiWApE804bw8M7xNNPk/mIG7wX+jwc1i06QvNJzmONTjhoB+bMFr/n" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@4f6264ccfa1a32974670bae215f5f19dd835e43e/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-9K7Wp9cU2tBB1Mmg7XP1DVp6fl2llTPPasMXrSje8fMLJOka6LNaNhL60kXJ/f0Z" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
