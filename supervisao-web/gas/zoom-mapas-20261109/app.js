@@ -820,7 +820,7 @@ function teamsTabs(payload){
   const checked=name=>selected.length?selected.includes(name):!tvDefaultOut(name);
   const sup=options.length?`<details class="tv-sup" id="tvSupervisors"><summary>Supervisão: ${esc(tvSupervisorSummary(options))} <span aria-hidden="true">▾</span></summary><div class="tv-sup-menu"><fieldset><legend class="sr-only">Supervisões do ranking</legend>${options.map(o=>`<label><input type="checkbox" data-teams-supervisor="${esc(o.name)}" ${checked(o.name)?'checked':''}><span>${esc(o.name)}</span><small>${integer(o.count)}</small></label>`).join('')}</fieldset><div class="tv-sup-actions"><button type="button" id="teamsSelectAll">Marcar todas</button><button type="button" id="teamsClearSupervisors">Limpar</button><span id="teamsSelectionNote" aria-live="polite"></span><button type="button" class="primary" id="teamsApplySupervisors">Aplicar</button></div></div></details>`:'<span class="tv-sup-off">Supervisão: carregando…</span>';
   return `<div class="tv-toolbar">${sup}<nav class="tv-groups" aria-label="Equipe">${TV_GROUPS.map(([k,label])=>`<button type="button" data-teams-group="${k}" aria-pressed="${TEAMS.group===k}">${esc(label)}</button>`).join('')}</nav></div>
-  <nav class="tv-tabs" aria-label="Indicador">${Object.entries(TEAM_INDICATORS).filter(([key])=>key!=='margin'||payload?.canMargin!==false).map(([key,c])=>`<button type="button" data-teams-indicator="${key}" aria-pressed="${TEAMS.indicator===key}">${esc(c.label)}</button>`).join('')}</nav>`;
+  <nav class="tv-tabs" aria-label="Indicador">${Object.entries(TEAM_INDICATORS).filter(([key])=>key!=='margin'||payload?.canMargin!==false).map(([key,c])=>`<button type="button" data-teams-indicator="${key}" aria-pressed="${TEAMS.indicator===key}">${esc(c.label)}</button>`).join('')}<button type="button" data-teams-indicator="departments" aria-pressed="${TEAMS.indicator==='departments'}">Departamentos</button></nav>`;
 }
 function bindTeamsTabs(){
   $$('[data-teams-indicator]').forEach(button=>button.onclick=()=>{
@@ -873,10 +873,11 @@ function tvDetail(row,model){
 }
 function tvImageName(){
   const slug=v=>normalize(v).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-  return 'rebanho-equipes-'+slug(TEAM_INDICATORS[TEAMS.indicator].label)+'-'+slug(tvGroupLabel(TEAMS.group))+'-'+state.filters.year+'-'+String(state.filters.month).padStart(2,'0')+'.png';
+  return 'rebanho-equipes-'+slug(TEAM_INDICATORS[TEAMS.indicator]?.label||'Departamentos')+'-'+slug(tvGroupLabel(TEAMS.group))+'-'+state.filters.year+'-'+String(state.filters.month).padStart(2,'0')+'.png';
 }
 
 function renderTeams(payload){
+  if(TEAMS.indicator==='departments'){renderTeamsDepartments(payload);return;}
   if(TEAMS.indicator==='margin'&&!payload.canMargin)TEAMS.indicator='revenue';
   ovEnsureTopTools();
   {const c=$('#ovCutoff');if(c&&!/Corte/.test(c.textContent))c.innerHTML='Corte dos dados: <b>—</b>';}
@@ -924,6 +925,67 @@ function renderTeams(payload){
   </section>
   <span data-capture-end></span>
   <details class="teams-method panel ov-noprint"><summary>Como os indicadores e a projeção são calculados</summary><p><strong>Equipes:</strong> Saúde reúne os especialistas identificados na coluna Saúde Animal da matriz de cobertura que não atendem Nutrição, Aves ou Suínos; Nutrição reúne os demais; Visão geral junta todos. Só entram RCAs com cadastro ativo na base auxiliar, inclusive os sem venda.</p><p><strong>Faturamento:</strong> apenas FECHADO, pela data de faturamento. Projeção = faturado ÷ dias úteis decorridos × dias úteis do mês. % da meta e projeção da equipe consideram só os RCAs com meta.</p><p><strong>Positivações:</strong> clientes principais com venda no mês. <strong>Mix:</strong> produtos distintos por cliente principal. <strong>Ticket:</strong> faturamento ÷ clientes principais com compra. <strong>Margem bruta:</strong> soma de Vl Lucro ÷ soma do faturamento.</p><p><strong>Cores:</strong> com meta, verde ≥ 100%, amarelo de 90% a 99,9% e vermelho abaixo de 90%; sem meta, terço de cima, do meio e de baixo do ranking.</p><p><strong>Calendário:</strong> segunda a sexta, feriados nacionais e datas adicionais cadastradas em FERIADOS na base auxiliar.</p></details>`;
+  bindTeamsTabs();
+}
+
+// ===== Visão equipes · aba Departamentos: linhas = RCA, colunas = departamentos (realizado e meta) =====
+// Máquinas e Equipamentos fica fora por padrão (como nos outros filtros); escolhendo no filtro Departamento, entra.
+const TV_DEPARTAMENTOS_FORA_POR_PADRAO=['Máquinas e Equipamentos'];
+function tvDepsModel(payload){
+  const chosen=normalizeMulti(state.filters.department).map(normalize);
+  const hidden=name=>!chosen.length&&TV_DEPARTAMENTOS_FORA_POR_PADRAO.some(x=>normalize(x)===normalize(name));
+  const rows=(payload.rows||[]).filter(r=>r.active===true),totals=new Map();
+  for(const r of rows)for(const [name,d] of Object.entries(r.departments||{})){
+    if(hidden(name))continue;
+    const t=totals.get(name)||{name,revenue:0,goal:0,hasGoal:false};
+    t.revenue+=Number(d.revenue)||0;if(d.goal!=null){t.goal+=Number(d.goal)||0;t.hasGoal=true;}
+    totals.set(name,t);
+  }
+  const cols=[...totals.values()].filter(t=>t.revenue||t.hasGoal).sort((a,b)=>b.revenue-a.revenue||b.goal-a.goal||String(a.name).localeCompare(String(b.name),'pt-BR'));
+  const lines=rows.map(r=>{
+    let revenue=0,goal=0,hasGoal=false;
+    for(const c of cols){const d=r.departments?.[c.name];if(!d)continue;revenue+=Number(d.revenue)||0;if(d.goal!=null){goal+=Number(d.goal)||0;hasGoal=true;}}
+    return {row:r,revenue,goal:hasGoal?goal:null};
+  }).sort((a,b)=>b.revenue-a.revenue||String(a.row.name).localeCompare(String(b.row.name),'pt-BR'));
+  const outCols=[...new Set(rows.flatMap(r=>Object.keys(r.departments||{})).filter(hidden))];
+  return {cols,lines,outCols,total:{revenue:cols.reduce((s,c)=>s+c.revenue,0),goal:cols.some(c=>c.hasGoal)?cols.reduce((s,c)=>s+c.goal,0):null}};
+}
+function tvDepCell(revenue,goal,cal,strong=false){
+  const r=Number(revenue)||0,factor=cal?.future?null:cal?.closed?1:cal?.factor;
+  if(goal==null||!(goal>0))return `<td class="num tv-dep-cell">${r?`<b>${money(r,true)}</b>`:'<span class="ov-s">—</span>'}<span class="ov-s">sem meta</span></td>`;
+  const att=r/goal*100,tone=ovTone(factor==null?null:r*factor/goal*100);
+  return `<td class="num tv-dep-cell${strong?' is-total':''}"><b>${money(r,true)}</b><span class="ov-s">meta ${money(goal,true)}</span><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></td>`;
+}
+function renderTeamsDepartments(payload){
+  ovEnsureTopTools();
+  {const c=$('#ovCutoff');if(c&&!/Corte/.test(c.textContent))c.innerHTML='Corte dos dados: <b>—</b>';}
+  const label=$('#activeMenuLabel');if(label)label.textContent='Visão equipes';
+  const mt=$('#ovMarginToggle');if(mt)mt.hidden=true;
+  const cal=payload.calendar||{},cut=$('#ovCutoff b');if(cut)cut.textContent=ovDate(cal.cutoff||cal.lastBilled||'');
+  const [y,m]=String(cal.month||'').split('-'),monthLabel=m?MONTH_NAMES[Number(m)-1]+' '+y:'';
+  const days=cal.closed?'mês encerrado':cal.future?'mês futuro':integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês';
+  const scopeParts=['Supervisão: '+tvSupervisorSummary(payload.supervisorOptions||[])];
+  for(const [key,name] of [['rca','RCA'],['department','Departamento'],['supplier','Fornecedor'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scopeParts.push(name+': '+v.join(', '));}
+  const model=tvDepsModel(payload),{cols,lines,total,outCols}=model;
+  const withGoal=lines.filter(l=>l.goal>0).length;
+  const read=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(payload.updatedAt));
+  const supplier=normalizeMulti(state.filters.supplier).length>0;
+  const notes=['Cada célula: faturado no mês, meta do RCA no departamento e % da meta já faturado. A cor segue o ritmo: projeção pelos dias úteis ≥ 100% verde, de 90% a 99,9% amarelo, abaixo de 90% vermelho.',
+    supplier?'Com fornecedor escolhido não existe meta, por isso aparece só o faturado.':'',
+    outCols.length?outCols.join(', ')+' fica fora por padrão; escolha no filtro Departamento para ver.':'',
+    'Somente RCAs ativos'+(TV_FORA_DA_PAGINA.length?'; '+TV_FORA_DA_PAGINA.join(', ')+' fora da página':'')+'. O total de cada RCA soma só os departamentos da tabela.'].filter(Boolean).join(' ');
+  $('#content').className='teams-view tv-report';
+  $('#content').innerHTML=`${teamsTabs(payload)}
+  <section class="tv-hero">
+    <div class="tv-hero-top">
+      <div class="tv-hero-title"><p class="ov-k">${esc(tvGroupLabel(TEAMS.group))} · ${esc(monthLabel)}</p><h2>Como cada RCA está em cada departamento?</h2><p class="tv-hs">Faturado × meta por departamento · ${esc(days)}</p><p class="tv-hs">${esc(scopeParts.join(' · '))}</p></div>
+      <div class="tv-hero-facts"><div><p class="ov-k">RCAs</p><p class="tv-hv">${integer(lines.length)}</p><p class="tv-hs">${integer(withGoal)} com meta nos departamentos</p></div><div><p class="ov-k">Faturado</p><p class="tv-hv">${money(total.revenue,true)}</p><p class="tv-hs">${total.goal?'meta '+money(total.goal,true):'sem meta no recorte'}</p></div><div><p class="ov-k">Da meta</p><p class="tv-hv">${total.goal?pct(total.revenue/total.goal*100):'—'}</p><p class="tv-hs">${integer(cols.length)} departamentos</p></div></div>
+    </div>
+  </section>
+  <section class="tv-rank">${lines.length&&cols.length?`<div class="ov-table-wrap"><table class="tv-table tv-deps"><thead><tr><th data-sort-ready="1">RCA</th>${cols.map(c=>`<th data-sort-ready="1" class="num">${esc(c.name||'Sem departamento')}</th>`).join('')}<th data-sort-ready="1" class="num">Total</th></tr></thead><tbody>${lines.map(l=>`<tr><td class="tv-dep-name"><b>${esc(l.row.name)}</b><span class="ov-s">RCA ${esc(l.row.code)} · ${esc(l.row.supervisor)}</span></td>${cols.map(c=>{const d=l.row.departments?.[c.name];return d?tvDepCell(d.revenue,d.goal,cal):'<td class="num tv-dep-cell"><span class="ov-s">—</span></td>';}).join('')}${tvDepCell(l.revenue,l.goal,cal,true)}</tr>`).join('')}</tbody><tfoot><tr class="tv-dep-total"><td class="tv-dep-name"><b>Total</b><span class="ov-s">${integer(lines.length)} RCAs</span></td>${cols.map(c=>tvDepCell(c.revenue,c.hasGoal?c.goal:null,cal,true)).join('')}${tvDepCell(total.revenue,total.goal,cal,true)}</tr></tfoot></table></div>`:'<p class="ov-s tv-empty">'+(lines.length?'Nenhum faturamento ou meta por departamento neste recorte.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
+    <div class="tv-foot"><p class="ov-s">${esc(notes)}</p><p class="ov-s">Leitura: ${esc(read)}</p></div>
+  </section>
+  <span data-capture-end></span>`;
   bindTeamsTabs();
 }
 
@@ -1163,14 +1225,17 @@ function ovApplyTeams(payload){
   const rows=(payload.rows||[]).filter(r=>r.active===true),total=ovGroupStats(rows,cal);
   const teams=['other','health'].map(key=>({label:teamsGroupLabel(key),rows:rows.filter(r=>(r.teamGroup||'other')===key),m:payload.teamSummary?.[key]})).filter(t=>t.rows.length);
   const sups=[...new Set(rows.map(r=>r.supervisor||'Sem supervisor'))].map(name=>({label:name,rows:rows.filter(r=>(r.supervisor||'Sem supervisor')===name),m:(payload.supervisorSummary||[]).find(s=>s.name===name)}));
-  const line=g=>{const s=ovGroupStats(g.rows,cal);return {s,html:`<tr><td><b>${esc(g.label)}</b><br><span class="ov-s">${integer(s.count)} ${s.count===1?'RCA':'RCAs'}</span></td><td class="bar">${ovBar(s.attainment,s.projection,'',s.withOpen)}</td><td>${pct(s.attainment)}</td><td><b>${pct(s.projection)}</b></td><td>${g.m?integer(g.m.clients):'—'}</td><td>${g.m?.mix!=null?dec(g.m.mix):'—'}</td><td>${g.m?.ticket!=null?money(g.m.ticket,true):'—'}</td>${showMargin?`<td>${g.m?.margin!=null?pct(g.m.margin):'—'}</td>`:''}<td>${ovTones(s.tones)}</td></tr>`};};
+  const line=g=>{const s=ovGroupStats(g.rows,cal);return {s,html:`<tr><td><b>${esc(g.label)}</b><br><span class="ov-s">${g.sub!=null?esc(g.sub):integer(s.count)+' '+(s.count===1?'RCA':'RCAs')}</span></td><td class="bar">${ovBar(s.attainment,s.projection,'',s.withOpen)}</td><td>${pct(s.attainment)}</td><td><b>${pct(s.projection)}</b></td><td>${g.m?integer(g.m.clients):'—'}</td><td>${g.m?.mix!=null?dec(g.m.mix):'—'}</td><td>${g.m?.ticket!=null?money(g.m.ticket,true):'—'}</td>${showMargin?`<td>${g.m?.margin!=null?pct(g.m.margin):'—'}</td>`:''}<td>${g.sub!=null?`<span class="ov-s">${esc(ovToneLabel(s.projection))}</span>`:ovTones(s.tones)}</td></tr>`};};
   const supLines=sups.map(line).sort((a,b)=>(b.s.projection??-1)-(a.s.projection??-1));
+  // Perfil supervisor: no lugar do detalhe por supervisão (que o gerente vê), o resumo de cada RCA da equipe dele.
+  const byRca=state.user?.perfil==='SUPERVISOR';
+  const rcaLines=byRca?rows.map(r=>line({label:r.name||'RCA '+r.code,sub:'RCA '+r.code,rows:[r],m:r})).sort((a,b)=>(b.s.projection??-1)-(a.s.projection??-1)||(b.s.actual||0)-(a.s.actual||0)):[];
   const cols=showMargin?9:8,t=total.tones,n=Math.max(1,total.count);
   host.innerHTML=`<div class="ov-head"><p class="ov-k">RCAs no ritmo da meta · ${integer(total.count)} RCAs</p><p class="ov-s">projeção ≥ 100% da meta</p></div>
     <div class="ov-split ov-split-tones">${[['g',t.green],['y',t.yellow],['r',t.red],['m',t.muted]].filter(([,v])=>v).map(([c,v])=>`<i class="${c}" style="flex:${v}"></i>`).join('')}</div>
     <div class="ov-tone-legend"><span><b class="g">● ${integer(t.green)}</b> no ritmo (≥ 100%)</span><span><b class="y">● ${integer(t.yellow)}</b> perto (90–99,9%)</span><span><b class="r">● ${integer(t.red)}</b> abaixo de 90%</span><span><b class="m">● ${integer(t.muted)}</b> sem meta</span></div>
-    <div class="ov-table-wrap"><table class="ov-table"><thead><tr><th data-sort-ready="1">Equipe / supervisão</th><th data-sort-ready="1" class="bar">Faturado e projeção × meta</th><th data-sort-ready="1">Faturado</th><th data-sort-ready="1">Projeção</th><th data-sort-ready="1">Positiv.</th><th data-sort-ready="1">Mix</th><th data-sort-ready="1">Compra/cliente</th>${showMargin?'<th data-sort-ready="1">Margem</th>':''}<th data-sort-ready="1">RCAs</th></tr></thead>
-    <tbody>${teams.length>1?`<tr class="ov-group"><td colspan="${cols}">Por equipe</td></tr>${teams.map(g=>line(g).html).join('')}`:''}<tr class="ov-group"><td colspan="${cols}">Por supervisão</td></tr>${supLines.map(x=>x.html).join('')}${supLines.length>1?line({label:'Total',rows,m:payload.summary}).html.replace('<tr>','<tr class="ov-total">'):''}</tbody></table></div>
+    <div class="ov-table-wrap"><table class="ov-table"><thead><tr><th data-sort-ready="1">${byRca?'Equipe / RCA':'Equipe / supervisão'}</th><th data-sort-ready="1" class="bar">Faturado e projeção × meta</th><th data-sort-ready="1">Faturado</th><th data-sort-ready="1">Projeção</th><th data-sort-ready="1">Positiv.</th><th data-sort-ready="1">Mix</th><th data-sort-ready="1">Compra/cliente</th>${showMargin?'<th data-sort-ready="1">Margem</th>':''}<th data-sort-ready="1">${byRca?'Situação':'RCAs'}</th></tr></thead>
+    <tbody>${teams.length>1?`<tr class="ov-group"><td colspan="${cols}">Por equipe</td></tr>${teams.map(g=>line(g).html).join('')}`:''}${byRca?`<tr class="ov-group"><td colspan="${cols}">Por RCA</td></tr>${rcaLines.map(x=>x.html).join('')}${rcaLines.length>1?line({label:'Total da equipe',rows,m:payload.summary}).html.replace('<tr>','<tr class="ov-total">'):''}`:`<tr class="ov-group"><td colspan="${cols}">Por supervisão</td></tr>${supLines.map(x=>x.html).join('')}${supLines.length>1?line({label:'Total',rows,m:payload.summary}).html.replace('<tr>','<tr class="ov-total">'):''}`}</tbody></table></div>
     <p class="ov-s ov-note">RCAs: no ritmo · perto · abaixo · sem meta. % da meta conta todo o faturamento do grupo; positivações, mix e compra/cliente pelos clientes principais. No Total, cada cliente conta uma vez só, mesmo que tenha comprado de mais de uma supervisão; por isso a positivação do Total é menor que a soma das linhas. A tabela considera somente RCAs ativos (como a Visão equipes); os totais do topo incluem todas as vendas, por isso a soma da tabela pode ficar um pouco abaixo.</p>`;
 }
 
@@ -1271,7 +1336,7 @@ const CT_TABS=[
   ['orphan','Sem dono','o RCA da carteira está fora da equipe (ATIVO = N na aba RCA) ou o cliente não tem RCA · ativos e inativos curto · para redistribuir'],
   ['single','Só um departamento','ativos que compraram de um único departamento nos últimos 6 meses']
 ];
-const CT_COLS=[['name','RCA',''],['supervisor','Supervisor',''],['active','Ativos','num'],['positive','Positivados','num'],['coverage','Cobertura','num'],['newC','Novos','num'],['risk','Em risco','num'],['short','Inativos curto','num'],['long','Inativos longo','num'],['valueAtRisk','Valor em risco','num']];
+const CT_COLS=[['name','RCA',''],['supervisor','Supervisor',''],['active','Ativos','num'],['positive','Positivados','num'],['coverage','Cobertura','num'],['newC','Novos','num'],['risk','Em risco','num'],['short','Inativos curto','num'],['long','Perdidos','num'],['valueAtRisk','Valor em risco','num']];
 const CT={p:null,tab:'pending',limit:CT_PAGE,sort:'active',dir:-1};
 function ctDelta(now,prev,{suffix='',good=1,points=false}={}){
   if(prev==null||now==null||!Number.isFinite(Number(prev)))return '<span class="ov-s">sem base de comparação</span>';
@@ -1303,7 +1368,7 @@ function renderCarteira(p){
       <div><p class="ov-k">Carteira ativa</p><p class="ct-hv-lg">${integer(t.active)}</p><p class="ov-hs">${ctDelta(t.active,t.activePrev,{suffix:'vs '+prevLabel})}</p></div>
       <div><p class="ov-k">Positivados em ${esc(monthName)}</p><p class="ov-hv">${integer(t.positive)}</p><p class="ov-hs">${integer(t.positivePrev)} em ${esc(prevMonthName)} inteiro</p></div>
       <div><p class="ov-k">Cobertura</p><p class="ov-hv">${pct(t.coverage)}</p><p class="ov-hs">${ctDelta(t.coverage,t.coveragePrev,{points:true,suffix:'vs '+prevMonthName+' fechado'})}</p></div>
-      <div><p class="ov-k">Inativos</p><p class="ov-hv">${integer(t.inactive)}</p><p class="ov-hs">${integer(t.short)} curto · ${integer(t.long)} longo · ${ctDelta(t.inactive,t.inactivePrev,{good:-1,suffix:'vs '+prevLabel})}</p></div>
+      <div><p class="ov-k">Inativos</p><p class="ov-hv">${integer(t.inactive)}</p><p class="ov-hs">${integer(t.short)} curto · ${integer(t.long)} perdidos · ${ctDelta(t.inactive,t.inactivePrev,{good:-1,suffix:'vs '+prevLabel})}</p></div>
     </div>
     <p class="ov-hs ct-hero-note">Ativo = comprou nos últimos 89 dias (não é o “ativo” do cadastro). Cobertura = positivados no mês ÷ carteira ativa. Referência ${esc(ovDate(ex.reference))}, comparada com o fechamento de ${esc(prevLabel)}.</p>
   </section>
@@ -1318,7 +1383,7 @@ function renderCarteira(p){
     <p class="ov-s">Taxa de perda: <b class="r">${pct(t.lossRate)}</b> dos ativos de ${esc(prevLabel)} viraram inativos · Taxa de recuperação: <b class="g">${pct(t.recoveryRate)}</b> dos inativos voltaram a comprar · A base de clientes começa em ago/2024: “novo” é quem não tem nenhuma compra antes disso.</p>
   </section>
   <section class="ov-card ct-evo"><div class="ov-head"><p class="ov-k">Evolução da carteira</p><p class="ov-s">situação no fim de cada mês · passe o mouse para ver os números</p></div>
-    <div class="ct-chart"><canvas id="ctEvolution" role="img" aria-label="Ativos, inativos curto e longo e cobertura nos últimos 12 meses"></canvas></div>
+    <div class="ct-chart"><canvas id="ctEvolution" role="img" aria-label="Ativos, inativos curto, perdidos e cobertura nos últimos 12 meses"></canvas></div>
     ${ex.evolution?.at(-1)?.partial?`<p class="ov-s">${esc(ctMonthLabel(ex.evolution.at(-1).month))} até ${esc(ovDate(ex.reference))}.</p>`:''}
   </section>
   <section class="ov-card ct-rcas"><div class="ov-head"><p class="ov-k">Carteira por RCA</p><p class="ov-s">dono do cliente = RCA da aba CLIENTES (sem RCA lá, vale o da última compra) · clique no título da coluna para ordenar</p></div>
@@ -1378,7 +1443,7 @@ function ctDrawEvolution(rows){
   chart(canvas,'line',{labels,datasets:[
     line('Ativos',rows.map(r=>r.active),'#14275c'),
     line('Inativos curto',rows.map(r=>r.short),'#c2453f'),
-    line('Inativos longo',rows.map(r=>r.long),'#d89b35'),
+    line('Perdidos',rows.map(r=>r.long),'#d89b35'),
     line('Cobertura',rows.map(r=>r.coverage==null?null:Math.round(r.coverage*10)/10),'#2d8b62',{borderDash:[5,4],yAxisID:'y1'})
   ]},{
     layout:{padding:{right:52}},interaction:{mode:'index',intersect:false},
@@ -2863,7 +2928,7 @@ const HISTORY_STUDY_METRICS = {
   newClients:['Clientes novos','Primeira compra identificada na base detalhada','count'],
   active:['Clientes ativos','Última compra há até 89 dias','count'],
   short:['Inativos de curto prazo','De 90 a 179 dias sem comprar','count'],
-  long:['Inativos de longo prazo','180 dias ou mais sem comprar','count'],
+  long:['Perdidos','180 dias ou mais sem comprar','count'],
   revenue:['Faturamento','Vendas registradas no mês','revenue'],
   ticket:['Ticket médio por cliente','Faturamento por cliente positivado no mês','money']
 };
@@ -3336,9 +3401,9 @@ function applyPageLook(page,p={}){
 
 function drawInactiveList(p){
  const pick=state.inactivePick||{},all=p.inactive||[],rows=all.filter(x=>(!pick.rca||String(x.rca)===pick.rca)&&(!pick.band||(pick.band==='short'?x.isShort:x.isLong)));
- $('#inactiveTable').innerHTML=rows.map(x=>`<tr><td><strong>${esc(x.name)}</strong></td><td>${esc(x.rcaName)}</td><td>${fmtDate(x.last)}</td><td class="align-right">${integer(x.days)}</td><td class="align-right">${money(x.revenue12)}</td><td><span class="badge ${x.isShort?'red':'amber'}">${x.isShort?'Curto':'Longo'}</span></td></tr>`).join('')||'<tr><td colspan="6">Nenhum cliente nesta seleção.</td></tr>';
+ $('#inactiveTable').innerHTML=rows.map(x=>`<tr><td><strong>${esc(x.name)}</strong></td><td>${esc(x.rcaName)}</td><td>${fmtDate(x.last)}</td><td class="align-right">${integer(x.days)}</td><td class="align-right">${money(x.revenue12)}</td><td><span class="badge ${x.isShort?'red':'amber'}">${x.isShort?'Curto':'Perdido'}</span></td></tr>`).join('')||'<tr><td colspan="6">Nenhum cliente nesta seleção.</td></tr>';
  const name=all.find(x=>String(x.rca)===pick.rca)?.rcaName||pick.rca;
- $('#inactiveSelections').innerHTML=`<span>${integer(rows.length)} clientes · fechamento ${fmtDate(p.kpis?.cutoff)}</span><div>${pick.rca?'<button data-clear-inactive="rca">'+esc(name)+' ×</button>':''}${pick.band?'<button data-clear-inactive="band">'+(pick.band==='short'?'Curto prazo':'Longo prazo')+' ×</button>':''}<button data-band="short" aria-pressed="${pick.band==='short'}">Curto prazo</button><button data-band="long" aria-pressed="${pick.band==='long'}">Longo prazo</button></div>`;
+ $('#inactiveSelections').innerHTML=`<span>${integer(rows.length)} clientes · fechamento ${fmtDate(p.kpis?.cutoff)}</span><div>${pick.rca?'<button data-clear-inactive="rca">'+esc(name)+' ×</button>':''}${pick.band?'<button data-clear-inactive="band">'+(pick.band==='short'?'Curto prazo':'Perdidos')+' ×</button>':''}<button data-band="short" aria-pressed="${pick.band==='short'}">Curto prazo</button><button data-band="long" aria-pressed="${pick.band==='long'}">Perdidos</button></div>`;
  $$('[data-clear-inactive]').forEach(b=>b.onclick=()=>{state.inactivePick[b.dataset.clearInactive]='';drawInactiveList(p)});
  $$('[data-band]').forEach(b=>b.onclick=()=>{state.inactivePick=state.inactivePick||{};state.inactivePick.band=state.inactivePick.band===b.dataset.band?'':b.dataset.band;drawInactiveList(p)});
  installTableSorting();
@@ -3417,7 +3482,7 @@ function biApi(url,payload){return api(url,{body:JSON.stringify(payload)});}
 // Editor de BI: o administrador monta gráficos, cartões e textos direto nas páginas (arrastar, redimensionar, trocar o tipo).
 // Tudo fica num rascunho; os outros perfis só veem depois de "Publicar". Os cálculos rodam no mesmo processamento da base comercial.
 const BI={revision:0,published:null,draft:null,editing:false,dirty:false,undo:[],selected:null,last:null,saveTimer:null,status:'',charts:[],host:null,hostPage:null,observer:null};
-const BI_METRICS={revenue:'Faturamento',orders:'Pedidos faturados',clients:'Clientes positivados',products:'Produtos vendidos',ticket:'Ticket por pedido',mix:'Mix por cliente',goal:'Meta',attainment:'Atingimento (%)',open:'Pedidos em aberto',openCount:'Quantidade em aberto',blocked:'Valor bloqueado',pending:'Valor pendente',released:'Valor liberado',projection:'Projeção (ritmo + 95% em aberto)',inactiveShort:'Inativos curto prazo',inactiveLong:'Inativos longo prazo',newClients:'Novos clientes'};
+const BI_METRICS={revenue:'Faturamento',orders:'Pedidos faturados',clients:'Clientes positivados',products:'Produtos vendidos',ticket:'Ticket por pedido',mix:'Mix por cliente',goal:'Meta',attainment:'Atingimento (%)',open:'Pedidos em aberto',openCount:'Quantidade em aberto',blocked:'Valor bloqueado',pending:'Valor pendente',released:'Valor liberado',projection:'Projeção (ritmo + 95% em aberto)',inactiveShort:'Inativos curto prazo',inactiveLong:'Perdidos',newClients:'Novos clientes'};
 const BI_DIMS={none:'Total',month:'Mês',year:'Ano',rca:'RCA',supervisor:'Supervisor',department:'Departamento',city:'Cidade',uf:'Estado',product:'Produto',client:'Cliente',status:'Posição do pedido'};
 const BI_TYPES={column:'Colunas',bar:'Barras',line:'Linha',area:'Área',pie:'Pizza',doughnut:'Rosca',table:'Tabela',card:'Cartão',text:'Texto'};
 const BI_ICONS={column:'M5 20V11M10 20V5M15 20V9M20 20V14',bar:'M4 5h11M4 10h16M4 15h8M4 20h13',line:'M3 18l5-6 4 3 8-9',area:'M3 20V14l5-5 4 3 8-7v15z',pie:'M12 3a9 9 0 1 0 9 9h-9z M14 2v8h8a8 8 0 0 0-8-8',doughnut:'M12 3a9 9 0 1 1-.01 0M12 8a4 4 0 1 0 .01 0',table:'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14',card:'M3 6h18v12H3zM7 13h6M7 10h3',text:'M5 6h14M12 6v13M8 19h8'};
