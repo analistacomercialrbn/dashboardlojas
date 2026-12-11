@@ -1171,11 +1171,20 @@ function tvDepsModel(payload){
   const outCols=[...new Set(rows.flatMap(r=>Object.keys(r.departments||{})).filter(hidden))];
   return {cols,lines,outCols,total:{revenue:cols.reduce((s,c)=>s+c.revenue,0),goal:cols.some(c=>c.hasGoal)?cols.reduce((s,c)=>s+c.goal,0):null}};
 }
-function tvDepCell(revenue,goal,cal,strong=false){
-  const r=Number(revenue)||0,factor=cal?.future?null:cal?.closed?1:cal?.factor;
-  if(goal==null||!(goal>0))return `<td class="num tv-dep-cell">${r?`<b>${money(r,true)}</b>`:'<span class="ov-s">—</span>'}<span class="ov-s">sem meta</span></td>`;
+// Célula da aba Departamentos: faturado e % na mesma linha, barra até a meta e a meta embaixo.
+function tvDepBar(att,tone){return `<i class="tv-dep-bar tone-${tone}" aria-hidden="true"><s style="width:${Math.max(0,Math.min(100,Number(att)||0)).toFixed(1)}%"></s></i>`;}
+function tvDepCell(revenue,goal,cal,strong=false,extra=''){
+  const r=Number(revenue)||0,factor=cal?.future?null:cal?.closed?1:cal?.factor,cls=`num tv-dep-cell${strong?' is-total':''}${extra?' '+extra:''}`;
+  if(goal==null||!(goal>0))return `<td class="${cls}"><div class="tv-dep-line">${r?`<b>${money(r,true)}</b>`:'<span class="ov-s">—</span>'}</div><span class="ov-s">sem meta</span></td>`;
   const att=r/goal*100,tone=ovTone(factor==null?null:r*factor/goal*100);
-  return `<td class="num tv-dep-cell${strong?' is-total':''}"><b>${money(r,true)}</b><span class="ov-s">meta ${money(goal,true)}</span><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></td>`;
+  return `<td class="${cls}"><div class="tv-dep-line"><b>${money(r,true)}</b><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></div>${tvDepBar(att,tone)}<span class="ov-s">meta ${money(goal,true)}</span></td>`;
+}
+// Cartões no topo da aba: um por departamento, com o total da equipe (clicar filtra a tela pelo departamento).
+function tvDepCards(cols,cal){
+  if(!cols.length)return '';
+  const factor=cal?.future?null:cal?.closed?1:cal?.factor;
+  return `<section class="tv-dep-cards">${cols.map(c=>{const goal=c.hasGoal&&c.goal>0?c.goal:null,att=goal?c.revenue/goal*100:null,tone=goal?ovTone(factor==null?null:c.revenue*factor/goal*100):'muted';
+    return `<div class="tv-dep-card"${xfAttr('department',c.name)}><p class="ov-k">${esc(c.name||'Sem departamento')}</p><p class="tv-dep-card-v">${money(c.revenue,true)}</p>${goal?tvDepBar(att,tone):''}<p class="tv-hs">${goal?`<b class="tone-${tone}">${pct(att)}</b> de ${money(goal,true)}`:'sem meta no recorte'}</p></div>`;}).join('')}</section>`;
 }
 function renderTeamsDepartments(payload){
   ovEnsureTopTools();
@@ -1203,7 +1212,8 @@ function renderTeamsDepartments(payload){
       <div class="tv-hero-facts"><div><p class="ov-k">RCAs</p><p class="tv-hv">${integer(lines.length)}</p><p class="tv-hs">${integer(withGoal)} com meta nos departamentos</p></div><div><p class="ov-k">Faturado</p><p class="tv-hv">${money(total.revenue,true)}</p><p class="tv-hs">${total.goal?'meta '+money(total.goal,true):'sem meta no recorte'}</p></div><div><p class="ov-k">Da meta</p><p class="tv-hv">${total.goal?pct(total.revenue/total.goal*100):'—'}</p><p class="tv-hs">${integer(cols.length)} departamentos</p></div></div>
     </div>
   </section>
-  <section class="tv-rank">${lines.length&&cols.length?`<div class="ov-table-wrap"><table class="tv-table tv-deps"><thead><tr><th data-sort-ready="1">RCA</th>${cols.map(c=>`<th data-sort-ready="1" class="num">${esc(c.name||'Sem departamento')}</th>`).join('')}<th data-sort-ready="1" class="num">Total</th></tr></thead><tbody>${lines.map(l=>`<tr><td class="tv-dep-name"${xfAttr('rca',l.row.code,l.row.name)}><b>${esc(l.row.name)}</b><span class="ov-s">RCA ${esc(l.row.code)} · ${esc(l.row.supervisor)}</span></td>${cols.map(c=>{const d=l.row.departments?.[c.name];return d?tvDepCell(d.revenue,d.goal,cal).replace('<td','<td'+xfAttr('department',c.name)):'<td class="num tv-dep-cell"><span class="ov-s">—</span></td>';}).join('')}${tvDepCell(l.revenue,l.goal,cal,true)}</tr>`).join('')}</tbody><tfoot><tr class="tv-dep-total"><td class="tv-dep-name"><b>Total</b><span class="ov-s">${integer(lines.length)} RCAs</span></td>${cols.map(c=>tvDepCell(c.revenue,c.hasGoal?c.goal:null,cal,true).replace('<td','<td'+xfAttr('department',c.name))).join('')}${tvDepCell(total.revenue,total.goal,cal,true)}</tr></tfoot></table></div>`:'<p class="ov-s tv-empty">'+(lines.length?'Nenhum faturamento ou meta por departamento neste recorte.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
+  ${lines.length?tvDepCards(cols,cal):''}
+  <section class="tv-rank">${lines.length&&cols.length?`<div class="ov-table-wrap"><table class="tv-table tv-deps"><thead><tr><th data-sort-ready="1">RCA</th>${cols.map(c=>`<th data-sort-ready="1" class="num">${esc(c.name||'Sem departamento')}</th>`).join('')}<th data-sort-ready="1" class="num tv-dep-totcol">Total</th></tr></thead><tbody>${lines.map(l=>`<tr><td class="tv-dep-name"${xfAttr('rca',l.row.code,l.row.name)}><b>${esc(l.row.name)}</b><span class="ov-s">RCA ${esc(l.row.code)} · ${esc(l.row.supervisor)}</span></td>${cols.map(c=>{const d=l.row.departments?.[c.name];return d?tvDepCell(d.revenue,d.goal,cal).replace('<td','<td'+xfAttr('department',c.name)):'<td class="num tv-dep-cell"><span class="ov-s">—</span></td>';}).join('')}${tvDepCell(l.revenue,l.goal,cal,true,'tv-dep-totcol')}</tr>`).join('')}</tbody><tfoot><tr class="tv-dep-total"><td class="tv-dep-name"><b>Total</b><span class="ov-s">${integer(lines.length)} RCAs</span></td>${cols.map(c=>tvDepCell(c.revenue,c.hasGoal?c.goal:null,cal,true).replace('<td','<td'+xfAttr('department',c.name))).join('')}${tvDepCell(total.revenue,total.goal,cal,true,'tv-dep-totcol')}</tr></tfoot></table></div>`:'<p class="ov-s tv-empty">'+(lines.length?'Nenhum faturamento ou meta por departamento neste recorte.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
     <div class="tv-foot"><p class="ov-s">${esc(notes)}</p><p class="ov-s">Leitura: ${esc(read)}</p></div>
   </section>
   <span data-capture-end></span>`;
