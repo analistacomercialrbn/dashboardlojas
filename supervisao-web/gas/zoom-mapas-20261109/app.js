@@ -1594,7 +1594,7 @@ const CD={line:'all',mode:'situation',pick:'',sort:'revenue',dir:-1,query:'',lim
 const CD_SITUATION={up:['Crescendo','#2f9e6e'],stable:['Estável','#5b7fd1'],down:['Caindo','#e08a2e'],lost:['Sem venda há 90+ dias','#c94a43'],none:['Sem responsável','#c9d0dc']};
 const CD_MODES=[['situation','Situação'],['revenue','Faturamento'],['growth','Variação'],['coverage','Cobertura'],['potential','Potencial'],['owner','Responsável']];
 // Uma cor por RCA (cores bem diferentes entre si; vizinhas na lista ficam distantes no tom).
-const CD_OWNER_COLORS=['#1f5fbf','#e6194b','#3cb44b','#f58231','#911eb4','#42d4f4','#f032e6','#9a6324','#469990','#e6a700','#000075','#800000','#7fb800','#dc7fb0','#4363d8','#a9a9a9','#00a39b','#b5651d','#6b8e23','#c71585','#2f4f4f','#ff6f61','#5d3fd3','#8b4513'];
+const CD_OWNER_COLORS=['#1f5fbf','#2f9e44','#f08c00','#7048e8','#0c8599','#c92a2a','#5c940d','#e8b400','#862e9c','#1098ad','#a0522d','#364fc7','#2b8a3e','#d9480f','#495057','#74b816','#0b7285','#8d6e63','#5f3dc4','#e67700','#1864ab','#099268','#b08900','#343a40'];
 const CD_OPPS=[['lost','Cidades perdidas','venderam nos últimos 12 meses e estão há 90+ dias sem venda · pela média mensal'],['falling','Caindo','abaixo do mesmo período do ano anterior · pela perda em R$'],['noSaleMonth','Sem venda no mês','cidades do território que ainda não compraram no mês atual · pela média mensal'],['missingDept','Departamento ausente','compram algum departamento e não compram outro dos principais da linha · pela média mensal'],['cattle','Muito gado, pouca venda','rebanho acima da mediana e R$ por mil cabeças no terço mais baixo · pelo rebanho'],['outside','Fora do território','vendas de um RCA na área de outro · pelo valor']];
 function cdFilters(){
   const f={line:CD.line};
@@ -1775,9 +1775,9 @@ function cdScale(){
   if(mode==='situation')return {color:r=>r?(!r.inTerritory&&!(r.revenue>0)?null:CD_SITUATION[r.situation][1]):null,legend:Object.values(CD_SITUATION).map(([l,col])=>[col,l]).concat([['#ffffff','Fora da matriz e sem venda']])};
   if(mode==='revenue'){const pal=['#dbe6f7','#a9c1ea','#6f95d6','#3d68b8','#1d3f86'],q=cdQuantiles(rows.map(r=>r.revenue),5);const band=v=>q.filter(x=>v>x).length;
     return {color:r=>!r||!(r.revenue>0)?'#eceff4':pal[band(r.revenue)],legend:[['#eceff4','Sem venda']].concat(q.length?(()=>{const l=cdBandLabels(q,pal.length,v=>money(v,true));return pal.map((col,i)=>[col,l[i]]);})():[]),note:'faixas com o mesmo número de cidades'};}
-  if(mode==='growth'){const bins=[[-Infinity,-30,'#b2362f','queda de mais de 30%'],[-30,-CIDADES_FAIXA_ESTAVEL,'#e58a6e','queda de '+CIDADES_FAIXA_ESTAVEL+'% a 30%'],[-CIDADES_FAIXA_ESTAVEL,CIDADES_FAIXA_ESTAVEL,'#dfe5ee','estável (±'+CIDADES_FAIXA_ESTAVEL+'%)'],[CIDADES_FAIXA_ESTAVEL,30,'#86c9a5','alta de '+CIDADES_FAIXA_ESTAVEL+'% a 30%'],[30,Infinity,'#2a8a5c','alta de mais de 30%']];
+  if(mode==='growth'){const bins=[[-Infinity,-30,'#b2362f','queda de mais de 30%'],[-30,-CIDADES_FAIXA_ESTAVEL,'#f0a35e','queda de '+CIDADES_FAIXA_ESTAVEL+'% a 30%'],[-CIDADES_FAIXA_ESTAVEL,CIDADES_FAIXA_ESTAVEL,'#dfe5ee','estável (±'+CIDADES_FAIXA_ESTAVEL+'%)'],[CIDADES_FAIXA_ESTAVEL,30,'#86c9a5','alta de '+CIDADES_FAIXA_ESTAVEL+'% a 30%'],[30,Infinity,'#2a8a5c','alta de mais de 30%']];
     return {color:r=>{if(!r||(!(r.revenue>0)&&!(r.lastYear>0)))return r?.inTerritory?'#f4f5f8':null;if(r.growth==null)return '#2a8a5c';return bins.find(b=>r.growth>b[0]&&r.growth<=b[1])?.[2]||'#dfe5ee';},legend:bins.map(b=>[b[2],b[3]]).concat([['#f4f5f8','sem venda nos dois períodos']])};}
-  if(mode==='coverage'){const bins=[[0,25,'#f3c9c4'],[25,50,'#f2b98e'],[50,75,'#9fcfb3'],[75,101,'#2f9e6e']];
+  if(mode==='coverage'){const bins=[[0,25,'#e8590c'],[25,50,'#f7b267'],[50,75,'#9fcfb3'],[75,101,'#2f9e6e']];
     return {color:r=>!r||r.coverage==null?(r?.inTerritory?'#eceff4':null):bins.find(b=>r.coverage>=b[0]&&r.coverage<b[1])?.[2],legend:[['#eceff4','sem clientes ativos'],[bins[0][2],'até 25%'],[bins[1][2],'25% a 50%'],[bins[2][2],'50% a 75%'],[bins[3][2],'75% ou mais']]};}
   if(mode==='potential'){const pal=['#f4ecd9','#e5cf9c','#cfa760','#a97a35','#6f4c1c'],q=cdQuantiles(rows.filter(r=>r.inTerritory).map(r=>r.bov||0),5);const band=v=>q.filter(x=>v>x).length;
     return {color:r=>!r||!(r.bov>0)?(r?.inTerritory?'#eceff4':null):pal[band(r.bov)],legend:[['#eceff4','sem dado do IBGE']].concat(q.length?(()=>{const l=cdBandLabels(q,pal.length,v=>cdFmtBov(v)+' cab.');return pal.map((col,i)=>[col,l[i]]);})():[]),note:'cabeças de gado (bovinos)'};}
@@ -1794,7 +1794,7 @@ function cdLegend(scale){
 function cdPaintMap(){
   const layers=CD.layers||[],c=CD.p?.city;if(!c)return;
   const scale=cdScale(),byKey=new Map(c.rows.map(r=>[r.key,r]));
-  for(const {layer,key} of layers){const r=byKey.get(key),fill=scale.color(r),on=key===CD.pick;layer.setStyle({fillColor:fill||'#ffffff',fillOpacity:fill?.92:.6,color:on?'#0f1b3d':'#8b97ab',weight:on?2.6:.5});if(on)layer.bringToFront?.();}
+  for(const {layer,key,outside} of layers){if(outside){layer.setStyle({fillColor:'#ffffff',fillOpacity:.55,color:'#c9d0dc',weight:.4});continue;}const r=byKey.get(key),fill=scale.color(r),on=key===CD.pick;layer.setStyle({fillColor:fill||'#ffffff',fillOpacity:fill?.92:.6,color:on?'#0f1b3d':'#8b97ab',weight:on?2.6:.5});if(on)layer.bringToFront?.();}
   cdLegend(scale);
 }
 // Visão do supervisor: login de supervisor/RCA ou filtro de Supervisão/RCA escolhido. Aí o mapa mostra só as cidades do território dele.
@@ -1809,8 +1809,8 @@ function cdMapLabels(map){
     if(state.map!==map)return;
     group.clearLayers();
     const byKey=new Map((CD.p?.city?.rows||[]).map(r=>[r.key,r])),view=map.getBounds(),list=[];
-    for(const {layer,key,name} of CD.layers||[]){
-      const r=byKey.get(key);if(!r||!(r.inTerritory||r.revenue>0))continue;
+    for(const {layer,key,name,outside} of CD.layers||[]){
+      const r=byKey.get(key);if(outside||!r||!(r.inTerritory||r.revenue>0))continue;
       let center;try{center=layer.getBounds().getCenter();}catch{continue;}
       if(!view.contains(center))continue;
       list.push({center,name:name||r.city,value:r.revenue||0,on:key===CD.pick});
@@ -1846,22 +1846,27 @@ async function cdRenderMap(){
       if(!CD_GEO.has(uf)){const res=await fetch(`https://raw.githubusercontent.com/tbrugz/geodata-br/master/geojson/geojs-${CD_UF_CODES[uf]}-mun.json`);if(!res.ok)continue;CD_GEO.set(uf,await res.json());}
       if(!el.isConnected||state.map!==map)return;
       const nameOf=feat=>feat.properties?.name||feat.properties?.NOME||'';
-      const layer=L.geoJSON(CD_GEO.get(uf),{renderer:L.canvas(),filter:feat=>!only||!!byKey.get(key(nameOf(feat),uf))?.inTerritory,style:{weight:.5,color:'#8b97ab',fillColor:'#ffffff',fillOpacity:.6},onEachFeature:(feat,l)=>{
+      const layer=L.geoJSON(CD_GEO.get(uf),{renderer:L.canvas(),style:{weight:.5,color:'#8b97ab',fillColor:'#ffffff',fillOpacity:.6},onEachFeature:(feat,l)=>{
         const name=nameOf(feat),k=key(name,uf),r=byKey.get(k);
         CD.layers.push({layer:l,key:k,name});
-        l.bindTooltip(`<b>${esc(r?.city||name)} · ${uf}</b>${r?'<br>'+money(r.revenue,true)+' · '+esc((CD_SITUATION[r.situation]||['—'])[0]):'<br>sem venda e fora da matriz'}`,{sticky:true});
+        l.bindTooltip(`<b>${esc(r?.city||name)} · ${uf}</b>${r?(only&&!r.inTerritory?'<br>fora do território · '+(r.revenue>0?money(r.revenue,true):'sem venda'):'<br>'+money(r.revenue,true)+' · '+esc((CD_SITUATION[r.situation]||['—'])[0])):only?'<br>fora do território · sem venda':'<br>sem venda e fora da matriz'}`,{sticky:true});
         if(r)l.on('click',()=>{cdOpen(k,false);$$('.cd-row').forEach(x=>x.classList.toggle('on',x.dataset.cdCity===k));});
       }}).addTo(map);
       try{bounds.push(layer.getBounds());}catch{}
     }catch{}
   }
   const terr=CD.layers.filter(x=>byKey.get(x.key)?.inTerritory).map(x=>x.layer.getBounds?.()).filter(Boolean);
+  if(only&&terr.length){
+    // Fica só o bloco do território: municípios de fora que caem dentro dele continuam no mapa (sem cor, com o nome ao passar o mouse); o resto sai.
+    let area=L.latLngBounds(terr[0].getSouthWest(),terr[0].getNorthEast());for(let i=1;i<terr.length;i++)area.extend(terr[i]);
+    CD.layers=CD.layers.filter(x=>{if(byKey.get(x.key)?.inTerritory)return true;let inside=false;try{inside=area.contains(x.layer.getBounds().getCenter());}catch{}if(!inside){x.layer.remove();return false;}x.outside=true;return true;});
+  }
   const fit=terr.length?terr:bounds;
   if(fit.length){let b=L.latLngBounds(fit[0].getSouthWest(),fit[0].getNorthEast());for(let i=1;i<fit.length;i++)b.extend(fit[i]);map.invalidateSize();map.fitBounds(b,{padding:[12,12]});CD.bounds=b;}
   cdPaintMap();
   cdMapLabels(map);
   const note=$('#cdMapNote');
-  if(note){const n=c.rows.filter(r=>r.inTerritory).length,drawn=new Set(CD.layers.map(x=>x.key)).size;note.textContent=(only?'Mostrando só as cidades do território ('+integer(drawn)+(drawn<n?' de '+integer(n)+' localizadas no mapa':'')+'), com e sem venda. ':'')+'Aproxime para ver mais nomes. Rolar a página não dá zoom no mapa: use os botões + e − ou Ctrl + rolagem. Clique num município para abrir a ficha.';}
+  if(note){const n=c.rows.filter(r=>r.inTerritory).length,drawn=new Set(CD.layers.filter(x=>!x.outside).map(x=>x.key)).size;note.textContent=(only?'Mostrando só as cidades do território ('+integer(drawn)+(drawn<n?' de '+integer(n)+' localizadas no mapa':'')+'), com e sem venda. ':'')+'Aproxime para ver mais nomes. Rolar a página não dá zoom no mapa: use os botões + e − ou Ctrl + rolagem. Clique num município para abrir a ficha.';}
 }
 let centralLeafletPending=null;
 function centralLeaflet() {
