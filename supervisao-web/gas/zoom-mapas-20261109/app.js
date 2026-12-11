@@ -303,7 +303,7 @@ function bindShell(){
   $('#clearFilters').addEventListener('click',()=>{
     const latest=latestYearMonth(state.dimensions?.latest);
     state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.year),month:String(latest.month),months:[],supervisor:[],rca:[],department:[],supplier:[]};
-    state.selectedOrderStatus='';state.selectedOrderClient='';state.selectedOrderKey='';state.orderClientQuery='';
+    state.selectedOrderStatus='';state.selectedOrderClient='';state.selectedOrderKey='';state.orderClientQuery='';XF.prev={};
     syncUiFromFilters(); queryPage();
   });
   $('#toggleAdvancedFilters').addEventListener('click',e=>{
@@ -634,6 +634,7 @@ function refreshRcaOptions(){
   );
 }
 function syncFiltersFromUi(){
+  XF.prev={};
   state.filters={
     uf:selectedMulti('filterUf'),
     region:$('#filterRegion').value,
@@ -679,6 +680,7 @@ function queryPage(){
   document.body.classList.toggle('tv-page',state.module==='commercial'&&state.page==='teams');
   document.body.classList.toggle('pd-page',state.module==='commercial'&&state.page==='pedidos');
   if(state.module!=='commercial'){$('#biEditBar')?.remove();$('#biPanel')?.remove();$('#biEditBtn')?.setAttribute('hidden','');}
+  if(state.module!=='commercial')$('#xfBar')?.remove();
   if(state.module==='hub')return;
   if(state.module==='administration'){renderUsers();return;}
   if(state.module==='logistics'){logShow();return;}
@@ -686,6 +688,7 @@ function queryPage(){
   $('#logFilters')?.classList.add('hidden');
   state.cityView='sales';mountCoverageFilters(false);if(state.module!=='commercial'||state.page!=='cidades')cdUnmountFilters();
   $('.filterbar')?.classList.toggle('hidden',['history','bi_settings','planejamento'].includes(state.page));
+  xfInstall();xfRenderBar();
   if(state.page==='bi_settings'){if(state.user?.perfil!=='ADMIN')return;++state.requestId;destroyCharts();biEnsureEditButton();biSettings();return;}
   if(state.page==='planejamento'){++state.requestId;destroyCharts();setStatus('',false);renderPlanning();return;}
   if(state.page==='users'){++state.requestId;destroyCharts();$('#pageTitle').textContent='Configurações · Usuários';$('#pageSubtitle').textContent='Perfis, áreas e recortes de informação';setStatus('',false);renderUsers();return;}
@@ -714,19 +717,181 @@ function destroyCharts(){
   state.charts=[];
 }
 function chart(canvas,type,data,options={},plugins=[]){
+  const xf=options&&options.xf;if(xf){options={...options};delete options.xf;if(!options.onClick)options.onClick=xfChartClick(xf.key,xf.values);const hover=options.onHover;options.onHover=(e,hits,ch)=>{const t=e?.native?.target;if(t)t.style.cursor=hits?.length?'pointer':'';hover?.(e,hits,ch);};}
   {const t=typeof biChartOverride==='function'?biChartOverride(canvas):'';if(t)({type,data,options}=biRetype(t,type,data,options));}
   const horizontal=options.indexAxis==='y';
   const moneyTick=value=>money(value,true);
   const c=new Chart(canvas,{type,data,plugins,options:{responsive:true,maintainAspectRatio:false,animation:chartMotionOptions(),plugins:{legend:{display:false,labels:{boxWidth:9,usePointStyle:true,font:{size:10}}},tooltip:{backgroundColor:'#fff',titleColor:'#1E285F',bodyColor:'#4D556B',borderColor:'#D9DDEA',borderWidth:1,padding:10,displayColors:false,callbacks:{label:ctx=>money(ctx.raw,true)}}},scales:{x:{grid:{display:horizontal,color:'#EEF0F5'},border:{display:false},ticks:{color:'#7A8294',font:{size:10},...(horizontal?{callback:moneyTick}:{})}},y:{grid:{color:'#EEF0F5'},border:{display:false},ticks:{color:'#7A8294',font:{size:10},...(!horizontal?{callback:moneyTick}:{})}}},...options}});
-  state.charts.push(c);installChartMotion(c);return c;
+  state.charts.push(c);installChartMotion(c);if(xf){c.$xf=xf;try{xfDimChart(c,xf);}catch{}}return c;
 }
-function toggleCrossFilter(key,value){
-  const selected=normalizeMulti(state.filters[key]);
-  const text=String(value);
-  state.filters[key]=selected.includes(text)?selected.filter(x=>x!==text):[...selected,text];
+function toggleCrossFilter(key,value,add=false){xfToggle(key,value,add);}
+// ===== Filtro cruzado (como no Power BI) =====
+// Clicar num item (barra, linha de tabela, cartão) filtra a tela toda por ele. Clicar de novo desfaz.
+// Ctrl ou Shift + clique soma mais itens. Os filtros ficam visíveis na faixa "Filtrado por" com um X para tirar.
+const XF={prev:{},observer:null,raf:0};
+const XF_LABEL={uf:'Estado',region:'Região',city:'Cidade',month:'Mês',supervisor:'Supervisão',rca:'RCA',department:'Departamento',supplier:'Fornecedor'};
+function xfMonthParts(raw){
+  const s=String(raw??'').trim();let m=/^(\d{4})-(\d{1,2})/.exec(s);if(m)return {year:m[1],month:String(Number(m[2]))};
+  m=/^(\d{1,2})\/(\d{4})$/.exec(s);if(m)return {year:m[2],month:String(Number(m[1]))};
+  const n=Number(s);if(Number.isInteger(n)&&n>=1&&n<=12)return {year:null,month:String(n)};
+  const i=MONTH_NAMES.findIndex(x=>normalize(x)===normalize(s)||normalize(x).slice(0,3)===normalize(s).slice(0,3));return i>=0?{year:null,month:String(i+1)}:null;
+}
+function xfResolve(key,raw){
+  if(raw==null||raw==='')return null;
+  const d=state.dimensions||{},s=String(raw).trim(),n=normalize(s);
+  const pick=list=>{const hit=(list||[]).map(String).find(x=>normalize(x)===n);return hit??null;};
+  if(key==='month'){const p=xfMonthParts(s);return p?(p.year?p.year+'-'+p.month:p.month):null;}
+  if(key==='rca'){
+    const rcas=d.rcas||[];const code=/^(?:RCA\s*)?(\d+)$/i.exec(s)?.[1];
+    if(code){const hit=rcas.find(r=>String(r.code)===code);if(hit)return String(hit.code);}
+    const byName=rcas.filter(r=>normalize(r.name)===n);return byName.length===1?String(byName[0].code):null;
+  }
+  if(key==='supervisor')return pick(d.supervisors);
+  if(key==='department')return pick(d.departments);
+  if(key==='supplier')return pick(state.supplierOptions)??(normalizeMulti(state.filters.supplier).find(x=>normalize(x)===n)||null);
+  const geo=d.geography||[];
+  if(key==='uf')return pick([...new Set(geo.map(x=>x.uf))]);
+  if(key==='region')return pick([...new Set(geo.map(x=>x.region))]);
+  if(key==='city'){const name=s.replace(/\s*[·\-–]\s*[A-Z]{2}$/,'');const nn=normalize(name);const hit=geo.find(x=>normalize(x.city)===nn);return hit?String(hit.city):null;}
+  return null;
+}
+function xfSelected(key){
+  const f=state.filters;
+  if(key==='month'){if(!(key in XF.prev))return [];const l=filterMonthsPicked().map(String);return [...l,...l.map(m=>f.year+'-'+m)];}
+  if(key==='city'||key==='region')return f[key]&&f[key]!=='Todos'?[String(f[key])]:[];
+  return normalizeMulti(f[key]);
+}
+function xfIsOn(key,raw){const v=xfResolve(key,raw);return v!=null&&xfSelected(key).includes(v);}
+function xfSnapshot(key){const f=state.filters;return JSON.stringify(key==='month'?{year:f.year,month:f.month,months:f.months||[]}:{v:f[key]});}
+function xfRestore(key){
+  const f=state.filters,raw=XF.prev[key];delete XF.prev[key];
+  const old=raw?JSON.parse(raw):null;
+  if(key==='month'){if(old){f.year=old.year;f.month=old.month;f.months=old.months||[];}return;}
+  if(old)f[key]=old.v;else f[key]=(key==='city'||key==='region')?'Todos':[];
+}
+function xfToggle(key,raw,add=false){
+  if(!(key in XF_LABEL))return;
+  const v=xfResolve(key,raw);
+  if(v==null){xfNote('Esse item não tem um filtro correspondente nesta tela.');return;}
+  const f=state.filters,had=key in XF.prev;
+  if(!had)XF.prev[key]=xfSnapshot(key);
+  if(key==='month'){
+    const [yy,mm]=v.includes('-')?v.split('-'):[null,v];
+    const cur=filterMonthsPicked().map(String),sameYear=!yy||yy===String(f.year);
+    let next;
+    if(add&&sameYear)next=cur.includes(mm)?cur.filter(x=>x!==mm):[...cur,mm];
+    else next=(had&&sameYear&&cur.length===1&&cur[0]===mm)?[]:[mm];
+    if(!next.length)xfRestore('month');
+    else{if(yy)f.year=yy;next=[...new Set(next)].map(Number).sort((a,b)=>a-b).map(String);f.month=next.length===1?next[0]:'Todos';f.months=next.length>1?next:[];}
+  }else if(key==='city'||key==='region'){
+    if(had&&String(f[key])===v)xfRestore(key);
+    else{f[key]=v;if(key==='city'){const g=(state.dimensions?.geography||[]).find(x=>x.city===v);const ufs=normalizeMulti(f.uf);if(g&&ufs.length&&!ufs.includes(g.uf))f.uf=[...ufs,g.uf];if(g&&f.region!=='Todos'&&f.region!==g.region)f.region='Todos';}}
+  }else{
+    const cur=normalizeMulti(f[key]);
+    let next;
+    if(add)next=cur.includes(v)?cur.filter(x=>x!==v):[...cur,v];
+    else next=(had&&cur.length===1&&cur[0]===v)?[]:[v];
+    if(!next.length)xfRestore(key);else f[key]=next;
+  }
   state.selectedCity='Todos';
+  if(state.page==='pedidos'){state.selectedOrderClient='';state.selectedOrderKey='';}
   syncUiFromFilters();
   queryPage();
+}
+function xfClearAll(){
+  const keys=Object.keys(XF.prev);
+  if(!keys.length){$('#clearFilters')?.click();return;}
+  keys.forEach(xfRestore);state.selectedCity='Todos';syncUiFromFilters();queryPage();
+}
+function xfRemove(key,value){
+  if(key==='month'){xfRestore('month');}
+  else if(key==='city'||key==='region'){state.filters[key]='Todos';delete XF.prev[key];}
+  else{state.filters[key]=normalizeMulti(state.filters[key]).filter(x=>x!==value);if(key in XF.prev&&!state.filters[key].length)delete XF.prev[key];}
+  state.selectedCity='Todos';syncUiFromFilters();queryPage();
+}
+function xfLabelOf(key,value){
+  if(key==='rca'){const r=(state.dimensions?.rcas||[]).find(x=>String(x.code)===String(value));return r?.name||'RCA '+value;}
+  if(key==='month')return filterMonthsLabel()+(state.filters.year&&state.filters.year!=='Todos'?'/'+String(state.filters.year).slice(2):'');
+  return String(value);
+}
+function xfChips(){
+  const f=state.filters,out=[];
+  for(const key of ['supervisor','rca','department','supplier','uf','region','city']){
+    for(const v of xfSelected(key))out.push({key,value:v,label:xfLabelOf(key,v),click:key in XF.prev});
+  }
+  if('month' in XF.prev)out.unshift({key:'month',value:'',label:xfLabelOf('month'),click:true});
+  return out;
+}
+function xfRenderBar(){
+  const bar=$('.filterbar');if(!bar)return;
+  let host=$('#xfBar');
+  const show=state.module==='commercial'&&!['history','bi_settings','planejamento','users'].includes(state.page);
+  if(!show){host?.remove();return;}
+  if(!host){host=document.createElement('div');host.id='xfBar';host.className='xf-bar';host.setAttribute('aria-live','polite');bar.after(host);}
+  const chips=xfChips();
+  host.innerHTML=chips.length?`<span class="xf-title">Filtrado por</span>${chips.map(c=>`<span class="xf-chip${c.click?' is-click':''}"><small>${esc(XF_LABEL[c.key])}</small> ${esc(c.label)}<button type="button" data-xf-remove="${esc(c.key)}" data-xf-remove-value="${esc(c.value)}" aria-label="Tirar o filtro ${esc(XF_LABEL[c.key])}: ${esc(c.label)}">×</button></span>`).join('')}<button type="button" class="xf-clear" id="xfClear">${Object.keys(XF.prev).length?'Desfazer cliques':'Limpar filtros'}</button><span class="xf-hint">Ctrl ou Shift + clique soma mais itens</span><span id="xfNote" class="xf-note"></span>`
+    :`<span class="xf-hint xf-hint-only">Dica: clique numa barra, linha ou cartão para filtrar a tela toda. Clique de novo para desfazer.</span><span id="xfNote" class="xf-note"></span>`;
+  $$('[data-xf-remove]',host).forEach(b=>b.onclick=()=>xfRemove(b.dataset.xfRemove,b.dataset.xfRemoveValue));
+  const clear=$('#xfClear');if(clear)clear.onclick=xfClearAll;
+}
+function xfNote(text){const el=$('#xfNote');if(!el)return;el.textContent=text;clearTimeout(xfNote.t);xfNote.t=setTimeout(()=>{el.textContent='';},4000);}
+function xfAttr(key,value,label=''){
+  if(value==null||value===''||!(key in XF_LABEL))return '';
+  return ` data-xf-key="${esc(key)}" data-xf-value="${esc(String(value))}"${label?` data-xf-label="${esc(label)}"`:''}`;
+}
+function xfMark(){
+  const root=$('#content');if(!root)return;
+  const active={};
+  for(const el of root.querySelectorAll('[data-xf-key]')){
+    const key=el.dataset.xfKey;
+    if(!(key in active))active[key]=xfSelected(key);
+    const on=active[key].length&&active[key].includes(xfResolve(key,el.dataset.xfValue));
+    el.classList.add('xf-item');el.classList.toggle('xf-on',!!on);el.classList.toggle('xf-dim',!!active[key].length&&!on);
+    if(!el.hasAttribute('tabindex')&&!/^(BUTTON|A|INPUT|SELECT)$/.test(el.tagName))el.setAttribute('tabindex','0');
+    if(!el.title)el.title=on?'Clique para tirar o filtro':'Clique para filtrar a tela por '+(el.dataset.xfLabel||el.dataset.xfValue);
+  }
+}
+function xfScheduleMark(){if(XF.raf)return;XF.raf=requestAnimationFrame(()=>{XF.raf=0;xfMark();});}
+function xfInstall(){
+  if(XF.installed)return;XF.installed=true;
+  const root=$('#content');if(root&&window.MutationObserver){XF.observer=new MutationObserver(xfScheduleMark);XF.observer.observe(root,{childList:true,subtree:true});}
+  const fire=(e,el)=>{xfToggle(el.dataset.xfKey,el.dataset.xfValue,e.ctrlKey||e.metaKey||e.shiftKey);};
+  document.addEventListener('click',e=>{
+    const el=e.target.closest?.('[data-xf-key]');if(!el||!el.closest('#content'))return;
+    const inner=e.target.closest('button,a,input,select,textarea,summary,label,[data-cd-city],[data-cd-open],[data-order],[data-client]');
+    if(inner&&inner!==el&&el.contains(inner))return;
+    if(String(window.getSelection?.()||'').length>2)return;
+    e.preventDefault();fire(e,el);
+  });
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'&&e.key!==' ')return;const el=e.target.closest?.('[data-xf-key]');if(!el||el!==e.target||!el.closest('#content'))return;
+    e.preventDefault();fire(e,el);
+  });
+}
+// Gráficos: options.xf={key,values} liga o clique e apaga as barras que não estão no filtro.
+function xfChartClick(key,values){return (e,hits)=>{if(!hits?.length)return;const v=values[hits[0].index];if(v==null||v==='')return;const n=e?.native;xfToggle(key,v,!!(n&&(n.ctrlKey||n.metaKey||n.shiftKey)));};}
+function xfFade(color,alpha=.28){
+  if(typeof color!=='string')return color;
+  let m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+  if(m){let h=m[1];if(h.length===3)h=h.split('').map(x=>x+x).join('');const n=parseInt(h,16);return `rgba(${n>>16},${(n>>8)&255},${n&255},${alpha})`;}
+  m=/^rgba?\(([^)]+)\)$/i.exec(color);if(m){const p=m[1].split(',').map(x=>x.trim());return `rgba(${p[0]},${p[1]},${p[2]},${Math.min(alpha,Number(p[3]??1))})`;}
+  return color;
+}
+function xfDimChart(c,xf){
+  const sel=xfSelected(xf.key);if(!sel.length)return;
+  const on=xf.values.map(v=>{const r=xfResolve(xf.key,v);return r!=null&&sel.includes(r);});
+  if(!on.some(Boolean))return;
+  for(const ds of c.data.datasets){
+    const type=ds.type||c.config.type;
+    if(type==='line'){
+      ds.pointRadius=on.map(x=>x?6:(typeof ds.pointRadius==='number'?ds.pointRadius:0));
+      ds.pointBackgroundColor=on.map(()=>ds.borderColor);ds.pointBorderColor='#fff';ds.pointBorderWidth=2;
+    }else{
+      const base=ds.backgroundColor;
+      ds.backgroundColor=on.map((x,i)=>{const col=Array.isArray(base)?base[i%base.length]:base;return x?col:xfFade(col);});
+    }
+  }
+  c.update('none');
 }
 if(typeof Chart!=='undefined'&&!Chart.registry.plugins.get('barValueLabels')){
   Chart.register({id:'barValueLabels',afterDatasetsDraw(chartInstance,_args,pluginOptions){
@@ -976,7 +1141,7 @@ function renderTeams(payload){
   ${top.length?`<div class="tv-podium">${top.map((r,i)=>`<article class="tv-pod ${medals[i]}"><div class="tv-pod-top"><span class="tv-medal">${integer(r.rank)}º</span><div class="tv-pod-name"><strong>${esc(r.name)}</strong><small>RCA ${esc(r.code)} · ${esc(r.supervisor)}</small></div><div class="tv-pod-value"><strong class="tone-${r.tone}">${tvMain(r,model)}</strong><small>${sm?'participação':revenue?'projeção':esc(config.unit)}</small></div></div>${tvBar(r,model,scale)}${tvDetail(r,model)?`<p class="ov-s">${esc(tvDetail(r,model))}</p>`:''}</article>`).join('')}</div>`:''}
   <section class="tv-rank">${rest.length?`<div class="ov-table-wrap"><table class="tv-table"><thead><tr><th data-sort-ready="1">Pos.</th><th data-sort-ready="1">Vendedor</th><th data-sort-ready="1" class="bar">${sm?'Participação no total de '+esc(smName):revenue?'Faturado e projeção × meta':'Resultado'+(indicatorGoals?' × meta':'')}</th><th data-sort-ready="1" class="num">${sm?'':revenue?'Faturado':'Resultado'}</th><th data-sort-ready="1" class="num">${sm?'Participação':revenue?'Projeção':indicatorGoals?'% da meta':''}</th></tr></thead><tbody>${rest.map(r=>{
       const noGoal=revenue&&!sm&&!r.goals?.revenue;
-      return `<tr class="tone-${r.tone}"><td class="pos">${r.rank?integer(r.rank)+'º':'—'}</td><td><b>${esc(r.name)}</b> <span class="ov-s">· RCA ${esc(r.code)} · ${esc(r.supervisor)}</span></td><td class="bar">${tvBar(r,model,scale)}</td>${sm?`<td class="num"></td><td class="num"><b class="tone-${r.tone}">${r.share!=null?pct(r.share):'sem venda'}</b></td>`:noGoal?'<td class="num ov-s" colspan="2">sem meta</td>':`<td class="num">${revenue?pct(r.attainment):teamsValue(r[indicator],indicator)}</td><td class="num"><b class="tone-${r.tone}">${revenue?pct(r.projectedAttainment):indicatorGoals&&r.goals?.[indicator]?pct(r.ratio):''}</b></td>`}</tr>`;}).join('')}</tbody></table></div>`:'<p class="ov-s tv-empty">'+(ranked.length?'Todos os RCAs do recorte estão no pódio.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
+      return `<tr class="tone-${r.tone}"><td class="pos">${r.rank?integer(r.rank)+'º':'—'}</td><td${xfAttr('rca',r.code,r.name)}><b>${esc(r.name)}</b> <span class="ov-s">· RCA ${esc(r.code)} · ${esc(r.supervisor)}</span></td><td class="bar">${tvBar(r,model,scale)}</td>${sm?`<td class="num"></td><td class="num"><b class="tone-${r.tone}">${r.share!=null?pct(r.share):'sem venda'}</b></td>`:noGoal?'<td class="num ov-s" colspan="2">sem meta</td>':`<td class="num">${revenue?pct(r.attainment):teamsValue(r[indicator],indicator)}</td><td class="num"><b class="tone-${r.tone}">${revenue?pct(r.projectedAttainment):indicatorGoals&&r.goals?.[indicator]?pct(r.ratio):''}</b></td>`}</tr>`;}).join('')}</tbody></table></div>`:'<p class="ov-s tv-empty">'+(ranked.length?'Todos os RCAs do recorte estão no pódio.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
     <div class="tv-foot"><p class="ov-s">${esc(legend)} ${esc(outs)}.</p><p class="ov-s">Leitura: ${esc(read)}</p></div>
   </section>
   <span data-capture-end></span>
@@ -1038,7 +1203,7 @@ function renderTeamsDepartments(payload){
       <div class="tv-hero-facts"><div><p class="ov-k">RCAs</p><p class="tv-hv">${integer(lines.length)}</p><p class="tv-hs">${integer(withGoal)} com meta nos departamentos</p></div><div><p class="ov-k">Faturado</p><p class="tv-hv">${money(total.revenue,true)}</p><p class="tv-hs">${total.goal?'meta '+money(total.goal,true):'sem meta no recorte'}</p></div><div><p class="ov-k">Da meta</p><p class="tv-hv">${total.goal?pct(total.revenue/total.goal*100):'—'}</p><p class="tv-hs">${integer(cols.length)} departamentos</p></div></div>
     </div>
   </section>
-  <section class="tv-rank">${lines.length&&cols.length?`<div class="ov-table-wrap"><table class="tv-table tv-deps"><thead><tr><th data-sort-ready="1">RCA</th>${cols.map(c=>`<th data-sort-ready="1" class="num">${esc(c.name||'Sem departamento')}</th>`).join('')}<th data-sort-ready="1" class="num">Total</th></tr></thead><tbody>${lines.map(l=>`<tr><td class="tv-dep-name"><b>${esc(l.row.name)}</b><span class="ov-s">RCA ${esc(l.row.code)} · ${esc(l.row.supervisor)}</span></td>${cols.map(c=>{const d=l.row.departments?.[c.name];return d?tvDepCell(d.revenue,d.goal,cal):'<td class="num tv-dep-cell"><span class="ov-s">—</span></td>';}).join('')}${tvDepCell(l.revenue,l.goal,cal,true)}</tr>`).join('')}</tbody><tfoot><tr class="tv-dep-total"><td class="tv-dep-name"><b>Total</b><span class="ov-s">${integer(lines.length)} RCAs</span></td>${cols.map(c=>tvDepCell(c.revenue,c.hasGoal?c.goal:null,cal,true)).join('')}${tvDepCell(total.revenue,total.goal,cal,true)}</tr></tfoot></table></div>`:'<p class="ov-s tv-empty">'+(lines.length?'Nenhum faturamento ou meta por departamento neste recorte.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
+  <section class="tv-rank">${lines.length&&cols.length?`<div class="ov-table-wrap"><table class="tv-table tv-deps"><thead><tr><th data-sort-ready="1">RCA</th>${cols.map(c=>`<th data-sort-ready="1" class="num">${esc(c.name||'Sem departamento')}</th>`).join('')}<th data-sort-ready="1" class="num">Total</th></tr></thead><tbody>${lines.map(l=>`<tr><td class="tv-dep-name"${xfAttr('rca',l.row.code,l.row.name)}><b>${esc(l.row.name)}</b><span class="ov-s">RCA ${esc(l.row.code)} · ${esc(l.row.supervisor)}</span></td>${cols.map(c=>{const d=l.row.departments?.[c.name];return d?tvDepCell(d.revenue,d.goal,cal).replace('<td','<td'+xfAttr('department',c.name)):'<td class="num tv-dep-cell"><span class="ov-s">—</span></td>';}).join('')}${tvDepCell(l.revenue,l.goal,cal,true)}</tr>`).join('')}</tbody><tfoot><tr class="tv-dep-total"><td class="tv-dep-name"><b>Total</b><span class="ov-s">${integer(lines.length)} RCAs</span></td>${cols.map(c=>tvDepCell(c.revenue,c.hasGoal?c.goal:null,cal,true).replace('<td','<td'+xfAttr('department',c.name))).join('')}${tvDepCell(total.revenue,total.goal,cal,true)}</tr></tfoot></table></div>`:'<p class="ov-s tv-empty">'+(lines.length?'Nenhum faturamento ou meta por departamento neste recorte.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
     <div class="tv-foot"><p class="ov-s">${esc(notes)}</p><p class="ov-s">Leitura: ${esc(read)}</p></div>
   </section>
   <span data-capture-end></span>`;
@@ -1215,7 +1380,7 @@ function renderOverview(p){
   </section>`;
   $$('[data-daily-mode]').forEach(b=>b.onclick=()=>{state.dailyMode=b.dataset.dailyMode;queryPage();});
   $('#dailyDateChoice').onchange=e=>{if(!e.target.value)return;state.dailyMode='custom';state.dailyDate=e.target.value;queryPage();};
-  $$('[data-ov-dep]').forEach(el=>{const go=()=>toggleCrossFilter('department',el.dataset.ovDep);el.onclick=go;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};});
+  $$('[data-ov-dep]').forEach(el=>{const go=e=>toggleCrossFilter('department',el.dataset.ovDep,!!(e&&(e.ctrlKey||e.metaKey||e.shiftKey)));el.onclick=go;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};});
   ovDrawChart(p,null);
   ovLoadTeams();
 }
@@ -1233,7 +1398,7 @@ function ovDrawChart(p,calendar){
   }
   if(OV.chart){try{OV.chart.$motionCleanup?.();OV.chart.destroy();}catch{}state.charts=state.charts.filter(x=>x!==OV.chart);}
   const canvas=$('#overviewMonthly');if(!canvas)return;
-  OV.chart=chart(canvas,'line',{labels:monthly.map(x=>x.label),datasets:sets},{plugins:{legend:{display:false},tooltip:{backgroundColor:'#fff',titleColor:'#14275c',bodyColor:'#4D556B',borderColor:'#D9DDEA',borderWidth:1,padding:10,displayColors:false,callbacks:{label:ctx=>ctx.dataset.label+': '+money(ctx.raw,true)}}},interaction:{mode:'index',intersect:false},scales:{x:{grid:{display:false},border:{display:false},ticks:{color:'#5b6785',font:{size:11}}},y:{beginAtZero:true,grid:{color:'#eef1f6'},border:{display:false},ticks:{color:'#5b6785',font:{size:11},maxTicksLimit:5,callback:v=>money(v,true)}}}});
+  OV.chart=chart(canvas,'line',{labels:monthly.map(x=>x.label),datasets:sets},{xf:{key:'month',values:monthly.map(x=>x.month)},plugins:{legend:{display:false},tooltip:{backgroundColor:'#fff',titleColor:'#14275c',bodyColor:'#4D556B',borderColor:'#D9DDEA',borderWidth:1,padding:10,displayColors:false,callbacks:{label:ctx=>ctx.dataset.label+': '+money(ctx.raw,true)}}},interaction:{mode:'index',intersect:false},scales:{x:{grid:{display:false},border:{display:false},ticks:{color:'#5b6785',font:{size:11}}},y:{beginAtZero:true,grid:{color:'#eef1f6'},border:{display:false},ticks:{color:'#5b6785',font:{size:11},maxTicksLimit:5,callback:v=>money(v,true)}}}});
 }
 
 // Agrupamentos da tabela: % da meta conta TODO o faturamento do grupo (não só de quem tem meta).
@@ -1309,12 +1474,12 @@ function ovApplyTeams(payload){
   const host=$('#ovRcas');if(!host||!payload)return;
   const rows=(payload.rows||[]).filter(r=>r.active===true),total=ovGroupStats(rows,cal);
   const teams=['other','health'].map(key=>({label:teamsGroupLabel(key),rows:rows.filter(r=>(r.teamGroup||'other')===key),m:payload.teamSummary?.[key]})).filter(t=>t.rows.length);
-  const sups=[...new Set(rows.map(r=>r.supervisor||'Sem supervisor'))].map(name=>({label:name,rows:rows.filter(r=>(r.supervisor||'Sem supervisor')===name),m:(payload.supervisorSummary||[]).find(s=>s.name===name)}));
-  const line=g=>{const s=ovGroupStats(g.rows,cal);return {s,html:`<tr><td><b>${esc(g.label)}</b><br><span class="ov-s">${g.sub!=null?esc(g.sub):integer(s.count)+' '+(s.count===1?'RCA':'RCAs')}</span></td><td class="bar">${ovBar(s.attainment,s.projection,'',s.withOpen)}</td><td>${pct(s.attainment)}</td><td><b>${pct(s.projection)}</b></td><td>${g.m?integer(g.m.clients):'—'}</td><td>${g.m?.mix!=null?dec(g.m.mix):'—'}</td><td>${g.m?.ticket!=null?money(g.m.ticket,true):'—'}</td>${showMargin?`<td>${g.m?.margin!=null?pct(g.m.margin):'—'}</td>`:''}<td>${g.sub!=null?`<span class="ov-s">${esc(ovToneLabel(s.projection))}</span>`:ovTones(s.tones)}</td></tr>`};};
+  const sups=[...new Set(rows.map(r=>r.supervisor||'Sem supervisor'))].map(name=>({label:name,xf:name==='Sem supervisor'?null:['supervisor',name],rows:rows.filter(r=>(r.supervisor||'Sem supervisor')===name),m:(payload.supervisorSummary||[]).find(s=>s.name===name)}));
+  const line=g=>{const s=ovGroupStats(g.rows,cal);return {s,html:`<tr${g.xf?xfAttr(g.xf[0],g.xf[1],g.label):''}><td><b>${esc(g.label)}</b><br><span class="ov-s">${g.sub!=null?esc(g.sub):integer(s.count)+' '+(s.count===1?'RCA':'RCAs')}</span></td><td class="bar">${ovBar(s.attainment,s.projection,'',s.withOpen)}</td><td>${pct(s.attainment)}</td><td><b>${pct(s.projection)}</b></td><td>${g.m?integer(g.m.clients):'—'}</td><td>${g.m?.mix!=null?dec(g.m.mix):'—'}</td><td>${g.m?.ticket!=null?money(g.m.ticket,true):'—'}</td>${showMargin?`<td>${g.m?.margin!=null?pct(g.m.margin):'—'}</td>`:''}<td>${g.sub!=null?`<span class="ov-s">${esc(ovToneLabel(s.projection))}</span>`:ovTones(s.tones)}</td></tr>`};};
   const supLines=sups.map(line).sort((a,b)=>(b.s.projection??-1)-(a.s.projection??-1));
   // Perfil supervisor: no lugar do detalhe por supervisão (que o gerente vê), o resumo de cada RCA da equipe dele.
   const byRca=state.user?.perfil==='SUPERVISOR';
-  const rcaLines=byRca?rows.map(r=>line({label:r.name||'RCA '+r.code,sub:'RCA '+r.code,rows:[r],m:r})).sort((a,b)=>(b.s.projection??-1)-(a.s.projection??-1)||(b.s.actual||0)-(a.s.actual||0)):[];
+  const rcaLines=byRca?rows.map(r=>line({label:r.name||'RCA '+r.code,sub:'RCA '+r.code,xf:['rca',r.code],rows:[r],m:r})).sort((a,b)=>(b.s.projection??-1)-(a.s.projection??-1)||(b.s.actual||0)-(a.s.actual||0)):[];
   const cols=showMargin?9:8,t=total.tones,n=Math.max(1,total.count);
   host.innerHTML=`<div class="ov-head"><p class="ov-k">RCAs no ritmo da meta · ${integer(total.count)} RCAs</p><p class="ov-s">projeção ≥ 100% da meta</p></div>
     <div class="ov-split ov-split-tones">${[['g',t.green],['y',t.yellow],['r',t.red],['m',t.muted]].filter(([,v])=>v).map(([c,v])=>`<i class="${c}" style="flex:${v}"></i>`).join('')}</div>
@@ -1500,7 +1665,7 @@ function ctDrawTable(){
     return ((Number(x)||0)-(Number(y)||0))*CT.dir;
   });
   const head=`<thead><tr>${CT_COLS.map(([k,l,c])=>`<th class="${c}" data-sort-ready="1"><button type="button" class="ct-sort ${CT.sort===k?'on':''}" data-ct-sort="${k}" aria-label="Ordenar por ${esc(l)}">${esc(l)}${CT.sort===k?(CT.dir<0?' ▼':' ▲'):''}</button></th>`).join('')}</tr></thead>`;
-  const body=rows.map(r=>`<tr class="${r.key==='__sem_dono'?'ct-orphan':''}"><td><b>${esc(r.name)}</b></td><td class="ov-s">${esc(r.supervisor)}</td>${CT_COLS.slice(2).map(([k,,c])=>`<td class="${c}">${ctCell(k,r[k])}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${CT_COLS.length}">Nenhum cliente neste recorte.</td></tr>`;
+  const body=rows.map(r=>`<tr class="${r.key==='__sem_dono'?'ct-orphan':''}"><td${r.rca!=null?xfAttr('rca',r.rca,r.name):''}><b>${esc(r.name)}</b></td><td class="ov-s"${r.key!=='__sem_dono'?xfAttr('supervisor',r.supervisor):''}>${esc(r.supervisor)}</td>${CT_COLS.slice(2).map(([k,,c])=>`<td class="${c}">${ctCell(k,r[k])}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${CT_COLS.length}">Nenhum cliente neste recorte.</td></tr>`;
   const foot=`<tfoot><tr><td><b>Total</b></td><td></td>${CT_COLS.slice(2).map(([k,,c])=>`<td class="${c}"><b>${ctCell(k,{active:t.active,positive:t.positive,coverage:t.coverage,newC:t.newC,risk:t.risk,short:t.short,long:t.long,valueAtRisk:t.valueAtRisk}[k])}</b></td>`).join('')}</tr></tfoot>`;
   host.innerHTML=head+'<tbody>'+body+'</tbody>'+foot;
   $$('[data-ct-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.ctSort;if(CT.sort===k)CT.dir*=-1;else{CT.sort=k;CT.dir=(k==='name'||k==='supervisor')?1:-1;}ctDrawTable();});
@@ -1512,7 +1677,7 @@ function ctDrawLists(){
   host.innerHTML=`<div class="ov-head"><p class="ov-k">Listas de ação</p><p class="ov-s">ordenadas pela média mensal de compra (12 meses), da maior para a menor</p></div>
   <nav class="ct-tabs" aria-label="Lista de ação">${CT_TABS.map(([k,l])=>`<button type="button" data-ct-tab="${k}" aria-pressed="${k===tab[0]}">${esc(l)} <b>${integer((lists[k]||[]).length)}</b></button>`).join('')}</nav>
   <p class="ov-s">${esc(sub)}</p>
-  ${list.length?`<div class="ov-table-wrap"><table class="ov-table ct-list"><thead><tr><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1">Cidade</th><th data-sort-ready="1">Última compra</th><th data-sort-ready="1" class="num">Dias sem comprar</th><th data-sort-ready="1" class="num">Valor da última compra</th><th data-sort-ready="1" class="num">Média mensal (12 meses)</th></tr></thead><tbody>${shown.map(c=>`<tr><td><b>${esc(c.name)}</b><small class="ov-s ct-code">Cód. ${esc(c.id)}${c.note?' · '+esc(c.note):''}</small></td><td>${esc(c.rcaName)}${c.orphan?' <span class="ct-tag">fora da equipe</span>':''}</td><td>${esc(c.supervisor)}</td><td>${esc(c.city||'—')}</td><td>${ovDate(c.last)}</td><td class="num">${pdDaysChip(c.days)}</td><td class="num">${money(c.lastValue,true)}</td><td class="num"><b>${money(c.avg12,true)}</b></td></tr>`).join('')}</tbody></table></div>${pdMore('ctMore',shown.length,list.length,CT_PAGE,'clientes')}`:'<p class="ov-s">Nenhum cliente nesta lista.</p>'}
+  ${list.length?`<div class="ov-table-wrap"><table class="ov-table ct-list"><thead><tr><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1">Cidade</th><th data-sort-ready="1">Última compra</th><th data-sort-ready="1" class="num">Dias sem comprar</th><th data-sort-ready="1" class="num">Valor da última compra</th><th data-sort-ready="1" class="num">Média mensal (12 meses)</th></tr></thead><tbody>${shown.map(c=>`<tr><td><b>${esc(c.name)}</b><small class="ov-s ct-code">Cód. ${esc(c.id)}${c.note?' · '+esc(c.note):''}</small></td><td${c.orphan?'':xfAttr('rca',c.rca??c.rcaName,c.rcaName)}>${esc(c.rcaName)}${c.orphan?' <span class="ct-tag">fora da equipe</span>':''}</td><td${c.supervisor&&c.supervisor!=='—'?xfAttr('supervisor',c.supervisor):''}>${esc(c.supervisor)}</td><td${c.city?xfAttr('city',c.city):''}>${esc(c.city||'—')}</td><td>${ovDate(c.last)}</td><td class="num">${pdDaysChip(c.days)}</td><td class="num">${money(c.lastValue,true)}</td><td class="num"><b>${money(c.avg12,true)}</b></td></tr>`).join('')}</tbody></table></div>${pdMore('ctMore',shown.length,list.length,CT_PAGE,'clientes')}`:'<p class="ov-s">Nenhum cliente nesta lista.</p>'}
   <p class="ov-s">Telefone: a base de clientes não traz essa informação.</p>`;
   $$('[data-ct-tab]').forEach(b=>b.onclick=()=>{CT.tab=b.dataset.ctTab;CT.limit=CT_PAGE;ctDrawLists();});
   const more=$('#ctMore');if(more)more.onclick=()=>{CT.limit+=CT_PAGE;ctDrawLists();};
@@ -1531,6 +1696,7 @@ function ctDrawEvolution(rows){
     line('Perdidos',rows.map(r=>r.long),'#d89b35'),
     line('Cobertura',rows.map(r=>r.coverage==null?null:Math.round(r.coverage*10)/10),'#2d8b62',{borderDash:[5,4],yAxisID:'y1'})
   ]},{
+    xf:{key:'month',values:rows.map(r=>r.month)},
     layout:{padding:{right:52}},interaction:{mode:'index',intersect:false},
     plugins:{legend:{display:true,position:'top',align:'start',labels:{boxWidth:8,usePointStyle:true,font:{size:11}}},
       tooltip:{backgroundColor:'#fff',titleColor:'#1E2655',bodyColor:'#4D556B',borderColor:'#D9DDEA',borderWidth:1,padding:10,displayColors:true,callbacks:{label:ctx=>`${ctx.dataset.label}: ${ctx.dataset.yAxisID==='y1'?pct(ctx.raw):integer(ctx.raw)}`}}},
@@ -1616,7 +1782,7 @@ function mpBindDepartments(){
 function mpDrawGroups(){
   const ex=MP.p?.extras,host=$('#mpGroups');if(!ex||!host)return;
   const rows=MP.tab==='suppliers'?ex.suppliers:ex.departments,canMargin=ex.canMargin;
-  host.innerHTML=`<table class="ov-table mp-table"><thead><tr><th data-sort-ready="1">${MP.tab==='suppliers'?'Fornecedor':'Departamento'}</th><th data-sort-ready="1" class="num">Faturamento</th>${canMargin?'<th data-sort-ready="1" class="num">Margem</th>':''}<th data-sort-ready="1" class="num">Desconto médio</th><th data-sort-ready="1" class="num">Clientes</th><th data-sort-ready="1" class="num">vs ${esc(mpMonth(ex.previousMonth))}</th><th data-sort-ready="1" class="num">vs ${esc(mpMonth(ex.lastYearMonth))}</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num"><b>${money(r.revenue,true)}</b></td>${canMargin?`<td class="num">${mpPct(r.margin)}</td>`:''}<td class="num">${mpPct(r.discount)}</td><td class="num">${integer(r.clients)}</td><td class="num">${mpVar(r.vsPrev)}</td><td class="num">${mpVar(r.vsYear)}</td></tr>`).join('')||'<tr><td colspan="7">Sem vendas neste recorte.</td></tr>'}</tbody></table>`;
+  host.innerHTML=`<table class="ov-table mp-table"><thead><tr><th data-sort-ready="1">${MP.tab==='suppliers'?'Fornecedor':'Departamento'}</th><th data-sort-ready="1" class="num">Faturamento</th>${canMargin?'<th data-sort-ready="1" class="num">Margem</th>':''}<th data-sort-ready="1" class="num">Desconto médio</th><th data-sort-ready="1" class="num">Clientes</th><th data-sort-ready="1" class="num">vs ${esc(mpMonth(ex.previousMonth))}</th><th data-sort-ready="1" class="num">vs ${esc(mpMonth(ex.lastYearMonth))}</th></tr></thead><tbody>${rows.map(r=>`<tr${xfAttr(MP.tab==='suppliers'?'supplier':'department',r.name)}><td><b>${esc(r.name)}</b></td><td class="num"><b>${money(r.revenue,true)}</b></td>${canMargin?`<td class="num">${mpPct(r.margin)}</td>`:''}<td class="num">${mpPct(r.discount)}</td><td class="num">${integer(r.clients)}</td><td class="num">${mpVar(r.vsPrev)}</td><td class="num">${mpVar(r.vsYear)}</td></tr>`).join('')||'<tr><td colspan="7">Sem vendas neste recorte.</td></tr>'}</tbody></table>`;
 }
 function mpDrawRanking(){
   const ex=MP.p?.extras,host=$('#mpRanking');if(!ex||!host)return;
@@ -1625,7 +1791,7 @@ function mpDrawRanking(){
   let rows=(ex.ranking||[]).filter(r=>!q||normalize(r.name).includes(q)||normalize(String(r.code)).includes(q));
   rows=rows.slice().sort((a,b)=>{const x=a[MP.sort],y=b[MP.sort];if(typeof x==='string'||typeof y==='string')return String(x??'').localeCompare(String(y??''),'pt-BR')*MP.dir;return ((x??-Infinity)-(y??-Infinity))*MP.dir;});
   const shown=MP.all?rows:rows.slice(0,20);
-  host.innerHTML=`<table class="ov-table mp-table mp-ranking"><thead><tr><th data-sort-ready="1" class="num">#</th>${cols.map(([k,l,c])=>`<th data-sort-ready="1" class="${c}"><button type="button" class="ct-sort ${MP.sort===k?'on':''}" data-mp-sort="${k}">${esc(l)}${MP.sort===k?(MP.dir<0?' ▼':' ▲'):''}</button></th>`).join('')}</tr></thead><tbody>${shown.map((r,i)=>`<tr><td class="num ov-s">${i+1}</td><td><b>${esc(r.name)}</b><small class="ov-s ct-code">Cód. ${esc(r.code)}</small></td><td>${esc(r.department)}</td><td>${esc(r.supplier)}</td><td><span class="ex-abc ${r.abc}">${r.abc}</span></td><td class="num"><b>${money(r.revenue,true)}</b></td><td class="num">${r.qty==null?'—':integer(r.qty)}</td>${canMargin?`<td class="num">${mpPct(r.margin)}</td>`:''}<td class="num">${integer(r.clients)}</td><td class="num">${r.previous>0?mpVar(r.growth):'<span class="ov-s">novo</span>'}</td></tr>`).join('')||`<tr><td colspan="${cols.length+1}">Nenhum produto encontrado.</td></tr>`}</tbody></table>`;
+  host.innerHTML=`<table class="ov-table mp-table mp-ranking"><thead><tr><th data-sort-ready="1" class="num">#</th>${cols.map(([k,l,c])=>`<th data-sort-ready="1" class="${c}"><button type="button" class="ct-sort ${MP.sort===k?'on':''}" data-mp-sort="${k}">${esc(l)}${MP.sort===k?(MP.dir<0?' ▼':' ▲'):''}</button></th>`).join('')}</tr></thead><tbody>${shown.map((r,i)=>`<tr><td class="num ov-s">${i+1}</td><td><b>${esc(r.name)}</b><small class="ov-s ct-code">Cód. ${esc(r.code)}</small></td><td${xfAttr('department',r.department)}>${esc(r.department)}</td><td${xfAttr('supplier',r.supplier)}>${esc(r.supplier)}</td><td><span class="ex-abc ${r.abc}">${r.abc}</span></td><td class="num"><b>${money(r.revenue,true)}</b></td><td class="num">${r.qty==null?'—':integer(r.qty)}</td>${canMargin?`<td class="num">${mpPct(r.margin)}</td>`:''}<td class="num">${integer(r.clients)}</td><td class="num">${r.previous>0?mpVar(r.growth):'<span class="ov-s">novo</span>'}</td></tr>`).join('')||`<tr><td colspan="${cols.length+1}">Nenhum produto encontrado.</td></tr>`}</tbody></table>`;
   $('#mpRankMore').innerHTML=rows.length>20?`<button type="button" class="pd-more" id="mpAll">${MP.all?'Mostrar só os 20 primeiros':'Ver todos os '+integer(rows.length)+' produtos'}</button>`:'';
   const all=$('#mpAll');if(all)all.onclick=()=>{MP.all=!MP.all;mpDrawRanking();};
   $$('[data-mp-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.mpSort;if(MP.sort===k)MP.dir*=-1;else{MP.sort=k;MP.dir=['name','department','supplier','abc'].includes(k)?1:-1;}mpDrawRanking();});
@@ -1725,12 +1891,12 @@ function mpDrawMatrix(){
 function mpDrawRcas(){
   const ex=MP.p?.extras,host=$('#mpRcas');if(!ex||!host)return;
   const deps=ex.depList||[],canMargin=ex.canMargin;
-  host.innerHTML=`<table class="ov-table mp-table mp-rca"><thead><tr><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1" class="num">Faturamento</th>${canMargin?'<th data-sort-ready="1" class="num">Margem</th>':''}<th data-sort-ready="1" class="num">Desconto médio</th><th data-sort-ready="1" class="num">Mix por cliente</th><th data-sort-ready="1">2 principais produtos</th>${deps.map(d=>`<th data-sort-ready="1" class="num" title="Penetração: ${esc(d)}">${esc(d)}</th>`).join('')}</tr></thead><tbody>${(ex.rcas||[]).map(r=>`<tr><td><b>${esc(r.name)}</b><small class="ov-s ct-code">${integer(r.active)} clientes ativos</small></td><td>${esc(r.supervisor)}</td><td class="num"><b>${money(r.revenue,true)}</b></td>${canMargin?`<td class="num">${mpPct(r.margin)}</td>`:''}<td class="num">${mpPct(r.discount)}</td><td class="num">${r.mix==null?'—':dec(r.mix)}</td><td class="mp-top2"><b>${pct(r.top2Share)}</b><small class="ov-s">${r.top2.map(t=>esc(t.name)+' ('+pct(t.share)+')').join(' · ')}</small></td>${deps.map(d=>`<td class="num">${mpPct(r.penetration[d])}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="8">Nenhum RCA neste recorte.</td></tr>'}</tbody></table>`;
+  host.innerHTML=`<table class="ov-table mp-table mp-rca"><thead><tr><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1" class="num">Faturamento</th>${canMargin?'<th data-sort-ready="1" class="num">Margem</th>':''}<th data-sort-ready="1" class="num">Desconto médio</th><th data-sort-ready="1" class="num">Mix por cliente</th><th data-sort-ready="1">2 principais produtos</th>${deps.map(d=>`<th data-sort-ready="1" class="num" title="Penetração: ${esc(d)}">${esc(d)}</th>`).join('')}</tr></thead><tbody>${(ex.rcas||[]).map(r=>`<tr><td${xfAttr('rca',r.code??r.name,r.name)}><b>${esc(r.name)}</b><small class="ov-s ct-code">${integer(r.active)} clientes ativos</small></td><td${xfAttr('supervisor',r.supervisor)}>${esc(r.supervisor)}</td><td class="num"><b>${money(r.revenue,true)}</b></td>${canMargin?`<td class="num">${mpPct(r.margin)}</td>`:''}<td class="num">${mpPct(r.discount)}</td><td class="num">${r.mix==null?'—':dec(r.mix)}</td><td class="mp-top2"><b>${pct(r.top2Share)}</b><small class="ov-s">${r.top2.map(t=>esc(t.name)+' ('+pct(t.share)+')').join(' · ')}</small></td>${deps.map(d=>`<td class="num">${mpPct(r.penetration[d])}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="8">Nenhum RCA neste recorte.</td></tr>'}</tbody></table>`;
 }
 function mpDrawCross(){
   const ex=MP.p?.extras,host=$('#mpCross');if(!ex||!host)return;
   const pairs=ex.cross||[],sel=pairs[MP.pair]||null;
-  const list=(title,rows)=>`<div><p class="ov-k">${esc(title)} · ${integer(rows.length)}</p>${rows.length?`<div class="ov-table-wrap"><table class="ov-table mp-table"><thead><tr><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1" class="num">Comprou (3 meses)</th></tr></thead><tbody>${rows.slice(0,50).map(c=>`<tr><td><b>${esc(c.name)}</b><small class="ov-s ct-code">Cód. ${esc(c.id)}</small></td><td>${esc(c.rca)}</td><td class="num">${money(c.value,true)}</td></tr>`).join('')}</tbody></table></div>${rows.length>50?`<p class="ov-s">Mostrando os 50 que mais compraram de ${integer(rows.length)}.</p>`:''}`:'<p class="ov-s">Ninguém nesta situação.</p>'}</div>`;
+  const list=(title,rows)=>`<div><p class="ov-k">${esc(title)} · ${integer(rows.length)}</p>${rows.length?`<div class="ov-table-wrap"><table class="ov-table mp-table"><thead><tr><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1" class="num">Comprou (3 meses)</th></tr></thead><tbody>${rows.slice(0,50).map(c=>`<tr><td><b>${esc(c.name)}</b><small class="ov-s ct-code">Cód. ${esc(c.id)}</small></td><td${c.rca&&c.rca!=='—'?xfAttr('rca',c.rca):''}>${esc(c.rca)}</td><td class="num">${money(c.value,true)}</td></tr>`).join('')}</tbody></table></div>${rows.length>50?`<p class="ov-s">Mostrando os 50 que mais compraram de ${integer(rows.length)}.</p>`:''}`:'<p class="ov-s">Ninguém nesta situação.</p>'}</div>`;
   host.innerHTML=`<div class="ov-head"><p class="ov-k">Venda cruzada</p><p class="ov-s">pares mais comprados pelos mesmos clientes nos últimos 3 meses · sem pares da mesma linha (mesmas 2 primeiras palavras) · clique num par</p></div>
   ${pairs.length?`<div class="mp-pairs">${pairs.map((p,i)=>`<button type="button" class="mp-pair ${i===MP.pair?'on':''}" data-mp-pair="${i}"><span><b>${esc(p.a.name)}</b> + <b>${esc(p.b.name)}</b></span><small>${integer(p.both)} clientes compram os dois</small></button>`).join('')}</div>
   ${sel?`<div class="mp-cross-lists">${list('Compram '+sel.a.name+', mas não '+sel.b.name,sel.onlyA)}${list('Compram '+sel.b.name+', mas não '+sel.a.name,sel.onlyB)}</div>`:''}`:'<p class="ov-s">Poucos clientes compraram dois produtos de linhas diferentes neste recorte.</p>'}`;
@@ -1816,7 +1982,7 @@ function renderCidades(p){
   <section class="ov-card cd-table-card"><div class="ov-head"><p class="ov-k">Cidades · clique para abrir a ficha</p><input id="cdSearch" class="mp-search" type="search" placeholder="Buscar cidade" autocomplete="off" aria-label="Buscar cidade"></div><div id="cdTable"></div></section>
   <div class="cd-bottom">
     <section class="ov-card cd-opp" id="cdOpp"></section>
-    <section class="ov-card cd-owners"><div class="ov-head"><p class="ov-k">Território por RCA</p><p class="ov-s">responsável pela matriz · ${esc(c.line==='health'?'linha Saúde Animal':'linha Nutrição')}</p></div><div class="ov-table-wrap"><table class="ov-table mp-table cd-owner-table"><thead><tr><th data-sort-ready="1">RCA</th><th data-sort-ready="1" class="num">Cidades</th><th data-sort-ready="1" class="num">Com venda</th><th data-sort-ready="1" class="num">Cobertura</th><th data-sort-ready="1" class="num">Faturamento</th><th data-sort-ready="1" class="num">vs ano ant.</th></tr></thead><tbody>${c.owners.map(o=>`<tr class="${o.name==='Sem responsável'?'ct-orphan':''}"><td><b>${esc(o.name)}</b>${o.supervisor?`<small class="ov-s ct-code">${esc(o.supervisor)}</small>`:''}</td><td class="num">${integer(o.cities)}</td><td class="num">${integer(o.withSale)}</td><td class="num">${o.name==='Sem responsável'?'—':pct(o.coverage)}</td><td class="num">${money(o.revenue,true)}</td><td class="num">${cdVar(o.growth)}</td></tr>`).join('')||'<tr><td colspan="6">Matriz sem cidades neste recorte.</td></tr>'}</tbody></table></div></section>
+    <section class="ov-card cd-owners"><div class="ov-head"><p class="ov-k">Território por RCA</p><p class="ov-s">responsável pela matriz · ${esc(c.line==='health'?'linha Saúde Animal':'linha Nutrição')}</p></div><div class="ov-table-wrap"><table class="ov-table mp-table cd-owner-table"><thead><tr><th data-sort-ready="1">RCA</th><th data-sort-ready="1" class="num">Cidades</th><th data-sort-ready="1" class="num">Com venda</th><th data-sort-ready="1" class="num">Cobertura</th><th data-sort-ready="1" class="num">Faturamento</th><th data-sort-ready="1" class="num">vs ano ant.</th></tr></thead><tbody>${c.owners.map(o=>`<tr class="${o.name==='Sem responsável'?'ct-orphan':''}"><td${o.name==='Sem responsável'?'':xfAttr('rca',o.code??o.name,o.name)}><b>${esc(o.name)}</b>${o.supervisor?`<small class="ov-s ct-code">${esc(o.supervisor)}</small>`:''}</td><td class="num">${integer(o.cities)}</td><td class="num">${integer(o.withSale)}</td><td class="num">${o.name==='Sem responsável'?'—':pct(o.coverage)}</td><td class="num">${money(o.revenue,true)}</td><td class="num">${cdVar(o.growth)}</td></tr>`).join('')||'<tr><td colspan="6">Matriz sem cidades neste recorte.</td></tr>'}</tbody></table></div></section>
   </div>
   <span data-capture-end></span>
   <details class="ov-card cd-check ov-noprint"><summary>Conferência da matriz</summary>
@@ -2117,7 +2283,7 @@ function renderOrders(p){
   <section class="ov-card pd-chase" id="pdChase"></section>
   <section class="ov-card pd-conv"><div class="ov-head"><p class="ov-k">Pedido × faturamento</p>${['ADMIN','DIRETOR','GERENTE'].includes(state.user?.perfil)?'<button type="button" class="pd-hist-open ov-noprint" onclick="pdOpenConversion()" title="Abre o histórico de quanto de cada mês virou faturamento e quando">▤ Histórico mês a mês</button>':''}</div>${conv?`<div class="pd-conv-row"><div><span class="ov-s">Pedidos lançados no período</span><b>${orderCount(conv.orders)}</b><small>${money(conv.entered,true)}</small></div><div><span class="ov-s">Já faturados</span><b>${orderCount(conv.billedOrders)}</b><small>${money(conv.billed,true)}</small></div><div><span class="ov-s">Conversão</span><b class="${conv.rate>=80?'g':conv.rate>=50?'y':'r'}">${pct(conv.rate)}</b><small>do valor pedido já virou nota</small></div></div><p class="ov-s pd-note">"Já faturados" conta só os pedidos lançados neste período que viraram nota; por isso é menor que o faturado total do mês, que inclui pedidos lançados antes.</p>`:'<p class="ov-s">Disponível quando há entradas diárias de pedidos no período (dois meses mais recentes).</p>'}</section>
   <section class="ov-card pd-sups"><div class="ov-head"><p class="ov-k">Pedidos em aberto por supervisão</p><p class="ov-s">valor parado em carteira por posição</p></div>
-    <div class="ov-table-wrap"><table class="ov-table pd-table"><thead><tr><th data-sort-ready="1">Supervisão</th><th data-sort-ready="1">Pedidos</th><th data-sort-ready="1">Em aberto</th><th data-sort-ready="1">Liberado</th><th data-sort-ready="1">Pendente</th><th data-sort-ready="1">Bloqueado</th><th data-sort-ready="1">% bloqueado</th></tr></thead><tbody>${(ex.bySupervisor||[]).map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${integer(s.orders)}</td><td><b>${money(s.value,true)}</b></td><td>${money(s.released,true)}</td><td>${money(s.pending,true)}</td><td>${money(s.blocked,true)}</td><td>${pct(s.value?s.blocked/s.value*100:0)}</td></tr>`).join('')||'<tr><td colspan="7">Nenhum pedido neste recorte.</td></tr>'}</tbody></table></div>
+    <div class="ov-table-wrap"><table class="ov-table pd-table"><thead><tr><th data-sort-ready="1">Supervisão</th><th data-sort-ready="1">Pedidos</th><th data-sort-ready="1">Em aberto</th><th data-sort-ready="1">Liberado</th><th data-sort-ready="1">Pendente</th><th data-sort-ready="1">Bloqueado</th><th data-sort-ready="1">% bloqueado</th></tr></thead><tbody>${(ex.bySupervisor||[]).map(s=>`<tr${xfAttr('supervisor',s.name)}><td><b>${esc(s.name)}</b></td><td>${integer(s.orders)}</td><td><b>${money(s.value,true)}</b></td><td>${money(s.released,true)}</td><td>${money(s.pending,true)}</td><td>${money(s.blocked,true)}</td><td>${pct(s.value?s.blocked/s.value*100:0)}</td></tr>`).join('')||'<tr><td colspan="7">Nenhum pedido neste recorte.</td></tr>'}</tbody></table></div>
   </section>
   <div class="order-explorer pd-explorer">
     <section class="ov-card order-clients-panel"><div class="ov-head"><p class="ov-k">Clientes</p><p id="orderClientFilterNote" class="ov-s"></p></div>
@@ -2142,7 +2308,7 @@ function renderOrders(p){
 function pdDrawChase(){
   const list=state.orderPayload?.extras?.chase||[],shown=list.slice(0,state.orderChaseLimit||PD_CHASE_PAGE),host=$('#pdChase');if(!host)return;
   const label={PENDENTE:'Pendente',LIBERADO:'Liberado',BLOQUEADO:'Bloqueado'},cls={PENDENTE:'pending',LIBERADO:'released',BLOQUEADO:'blocked'};
-  host.innerHTML=`<div class="ov-head"><p class="ov-k">Pedidos para cobrar · ${integer(list.length)}</p><p class="ov-s">bloqueados e parados há mais de 15 dias · do mais antigo para o mais novo</p></div>${list.length?`<div class="ov-table-wrap"><table class="ov-table pd-table"><thead><tr><th data-sort-ready="1">Pedido</th><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1">Posição</th><th data-sort-ready="1">Dias parado</th><th data-sort-ready="1">Valor</th></tr></thead><tbody>${shown.map(o=>`<tr><td>${esc(o.order||'—')}</td><td><b>${esc(o.clientName||'—')}</b></td><td>${esc(o.rcaName||'—')}</td><td>${esc(o.supervisor||'—')}</td><td><span class="order-status ${cls[o.status]||''}">${esc(label[o.status]||o.status)}</span></td><td>${pdDaysChip(o.days)}</td><td><b>${money(o.value,true)}</b></td></tr>`).join('')}</tbody></table></div>${pdMore('pdChaseMore',shown.length,list.length,PD_CHASE_PAGE,'pedidos')}`:'<p class="ov-s">Nenhum pedido bloqueado ou parado há mais de 15 dias neste recorte.</p>'}`;
+  host.innerHTML=`<div class="ov-head"><p class="ov-k">Pedidos para cobrar · ${integer(list.length)}</p><p class="ov-s">bloqueados e parados há mais de 15 dias · do mais antigo para o mais novo</p></div>${list.length?`<div class="ov-table-wrap"><table class="ov-table pd-table"><thead><tr><th data-sort-ready="1">Pedido</th><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1">Posição</th><th data-sort-ready="1">Dias parado</th><th data-sort-ready="1">Valor</th></tr></thead><tbody>${shown.map(o=>`<tr><td>${esc(o.order||'—')}</td><td><b>${esc(o.clientName||'—')}</b></td><td${o.rca!=null||o.rcaName?xfAttr('rca',o.rca??o.rcaName,o.rcaName):''}>${esc(o.rcaName||'—')}</td><td${o.supervisor?xfAttr('supervisor',o.supervisor):''}>${esc(o.supervisor||'—')}</td><td><span class="order-status ${cls[o.status]||''}">${esc(label[o.status]||o.status)}</span></td><td>${pdDaysChip(o.days)}</td><td><b>${money(o.value,true)}</b></td></tr>`).join('')}</tbody></table></div>${pdMore('pdChaseMore',shown.length,list.length,PD_CHASE_PAGE,'pedidos')}`:'<p class="ov-s">Nenhum pedido bloqueado ou parado há mais de 15 dias neste recorte.</p>'}`;
   const more=$('#pdChaseMore');if(more)more.onclick=()=>{state.orderChaseLimit=(state.orderChaseLimit||PD_CHASE_PAGE)+PD_CHASE_PAGE;pdDrawChase();};
 }
 function orderClientCode(order){return String(order.client??'')||'__sem_cliente'}
@@ -2177,7 +2343,7 @@ function updateOrderExplorer(){
   $('#orderClientTitle').textContent=selected?.name||(state.orderClientQuery?'Clientes da busca':'Todos os clientes');
   $('#orderDetailNote').textContent=`${position} · ${orderCount(orders.length)} · ${money(value,true)} · mais antigos primeiro · clique no pedido para ver os itens`;
   const shown=orders.slice(0,rowLimit);
-  $('#clientOrders').innerHTML=orders.length?`<div class="table-wrap order-table-wrap"><table class="order-table order-browser-table pd-orders"><thead><tr><th data-sort-ready="1">Pedido</th><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">Posição</th><th data-sort-ready="1">Lançado</th><th data-sort-ready="1">Dias em aberto</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1">Itens</th><th data-sort-ready="1" class="align-right">Valor</th></tr></thead><tbody>${shown.map(x=>`<tr class="order-select-row ${state.selectedOrderKey===x.key?'selected':''}"><td data-label="Pedido"><button type="button" class="order-open" data-order="${esc(x.key)}" aria-label="Ver itens do pedido ${esc(x.order||'sem número')}" aria-expanded="${state.selectedOrderKey===x.key}">${esc(x.order||'—')} <span aria-hidden="true">↗</span></button></td><td data-label="Cliente" class="order-customer-cell"><strong>${esc(x.clientName||'Cliente sem cadastro · '+(x.client??'—'))}</strong><small class="item-code">Cód. ${esc(x.client??'—')}</small></td><td data-label="Posição"><span class="order-status ${statusClass[x.status]||''}">${esc(statusLabel[x.status]||x.status)}</span></td><td data-label="Lançado">${fmtDate(x.firstDate||x.date)}</td><td data-label="Dias em aberto">${pdDaysChip(pdDays(x))}</td><td data-label="RCA">${esc(x.rcaName||x.rca||'—')}</td><td data-label="Supervisor">${esc(x.supervisor||'—')}</td><td data-label="Itens">${integer(x.lines||x.items?.length||0)}</td><td data-label="Valor" class="align-right"><strong>${money(x.value,true)}</strong></td></tr>`).join('')}</tbody></table></div>${pdMore('pdOrdersMore',shown.length,orders.length,PD_ORDERS_PAGE,'pedidos')}`:'<div class="empty">Nenhum pedido corresponde aos filtros selecionados.</div>';
+  $('#clientOrders').innerHTML=orders.length?`<div class="table-wrap order-table-wrap"><table class="order-table order-browser-table pd-orders"><thead><tr><th data-sort-ready="1">Pedido</th><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">Posição</th><th data-sort-ready="1">Lançado</th><th data-sort-ready="1">Dias em aberto</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Supervisor</th><th data-sort-ready="1">Itens</th><th data-sort-ready="1" class="align-right">Valor</th></tr></thead><tbody>${shown.map(x=>`<tr class="order-select-row ${state.selectedOrderKey===x.key?'selected':''}"><td data-label="Pedido"><button type="button" class="order-open" data-order="${esc(x.key)}" aria-label="Ver itens do pedido ${esc(x.order||'sem número')}" aria-expanded="${state.selectedOrderKey===x.key}">${esc(x.order||'—')} <span aria-hidden="true">↗</span></button></td><td data-label="Cliente" class="order-customer-cell"><strong>${esc(x.clientName||'Cliente sem cadastro · '+(x.client??'—'))}</strong><small class="item-code">Cód. ${esc(x.client??'—')}</small></td><td data-label="Posição"><span class="order-status ${statusClass[x.status]||''}">${esc(statusLabel[x.status]||x.status)}</span></td><td data-label="Lançado">${fmtDate(x.firstDate||x.date)}</td><td data-label="Dias em aberto">${pdDaysChip(pdDays(x))}</td><td data-label="RCA"${x.rca!=null||x.rcaName?xfAttr('rca',x.rca??x.rcaName,x.rcaName):''}>${esc(x.rcaName||x.rca||'—')}</td><td data-label="Supervisor"${x.supervisor?xfAttr('supervisor',x.supervisor):''}>${esc(x.supervisor||'—')}</td><td data-label="Itens">${integer(x.lines||x.items?.length||0)}</td><td data-label="Valor" class="align-right"><strong>${money(x.value,true)}</strong></td></tr>`).join('')}</tbody></table></div>${pdMore('pdOrdersMore',shown.length,orders.length,PD_ORDERS_PAGE,'pedidos')}`:'<div class="empty">Nenhum pedido corresponde aos filtros selecionados.</div>';
   const om=$('#pdOrdersMore');if(om)om.onclick=()=>{state.orderRowLimit=rowLimit+PD_ORDERS_PAGE;updateOrderExplorer();};
   $$('.order-open').forEach(b=>b.onclick=()=>{state.selectedOrderKey=state.selectedOrderKey===b.dataset.order?'':b.dataset.order;updateOrderExplorer();if(state.selectedOrderKey)$('#orderLineDetails').scrollIntoView({behavior:'smooth',block:'nearest'});});
   const order=orders.find(x=>x.key===state.selectedOrderKey);
@@ -2268,8 +2434,8 @@ function renderMetas(p){
   </section>
   <section class="ov-card mt-chart-card"><div class="ov-head"><p class="ov-k">Faturamento mês a mês · ${esc(String(g.year))}</p><p class="ov-s">barras: faturado · linha: meta · % atingido em cima de cada mês</p></div><div class="mt-chart"><canvas id="mtMonthly" role="img" aria-label="Faturamento e meta por mês"></canvas></div></section>
   <div class="mt-two">
-    <section class="ov-card"><div class="ov-head"><p class="ov-k">Por supervisão</p><p class="ov-s">${esc(period||'sem meses com meta')}</p></div>${mtGroupTable(g.supAcc,'Supervisão')}</section>
-    <section class="ov-card"><div class="ov-head"><p class="ov-k">Por departamento</p><p class="ov-s">${esc(period||'sem meses com meta')}</p></div>${mtGroupTable(g.depAcc,'Departamento')}</section>
+    <section class="ov-card"><div class="ov-head"><p class="ov-k">Por supervisão</p><p class="ov-s">${esc(period||'sem meses com meta')}</p></div>${mtGroupTable(g.supAcc,'Supervisão','supervisor')}</section>
+    <section class="ov-card"><div class="ov-head"><p class="ov-k">Por departamento</p><p class="ov-s">${esc(period||'sem meses com meta')}</p></div>${mtGroupTable(g.depAcc,'Departamento','department')}</section>
   </div>
   <span data-capture-end></span>
   <details class="ov-card cd-check ov-noprint"><summary>Conferência do cadastro</summary>
@@ -2286,8 +2452,8 @@ function renderMetas(p){
   const ct=$('#mtCreateTab');if(ct)ct.onclick=async e=>{e.currentTarget.disabled=true;$('#mtCheckNote').textContent='Criando…';try{await api('/api/createIndicatorGoalsTab',{method:'POST'});$('#mtCheckNote').textContent='Aba criada, só com os títulos e a linha de instruções.';MT.ctx.clear();}catch(err){$('#mtCheckNote').textContent='Não foi possível: '+(err?.message||err);}};
   mtDrawTable();mtDrawChart();
 }
-function mtGroupTable(rows,label){
-  return `<div class="ov-table-wrap"><table class="ov-table mp-table mt-group"><thead><tr><th data-sort-ready="1">${esc(label)}</th><th data-sort-ready="1" class="num">Meta</th><th data-sort-ready="1" class="num">Faturado</th><th data-sort-ready="1" class="num">Atingido</th><th data-sort-ready="1" class="num">Falta</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num">${r.meta?money(r.meta,true):'<span class="ov-s">sem meta</span>'}</td><td class="num">${money(r.revenue,true)}</td><td class="num">${r.attainment==null?'—':`<b class="mt-att ${mtTone(r.attainment)}">${pct(r.attainment)}</b>`}</td><td class="num">${r.missing==null?'—':r.missing>0?money(r.missing,true):'Meta batida'}</td></tr>`).join('')||'<tr><td colspan="5">Nada neste recorte.</td></tr>'}</tbody></table></div>`;
+function mtGroupTable(rows,label,key=''){
+  return `<div class="ov-table-wrap"><table class="ov-table mp-table mt-group"><thead><tr><th data-sort-ready="1">${esc(label)}</th><th data-sort-ready="1" class="num">Meta</th><th data-sort-ready="1" class="num">Faturado</th><th data-sort-ready="1" class="num">Atingido</th><th data-sort-ready="1" class="num">Falta</th></tr></thead><tbody>${rows.map(r=>`<tr${key?xfAttr(key,r.name):''}><td><b>${esc(r.name)}</b></td><td class="num">${r.meta?money(r.meta,true):'<span class="ov-s">sem meta</span>'}</td><td class="num">${money(r.revenue,true)}</td><td class="num">${r.attainment==null?'—':`<b class="mt-att ${mtTone(r.attainment)}">${pct(r.attainment)}</b>`}</td><td class="num">${r.missing==null?'—':r.missing>0?money(r.missing,true):'Meta batida'}</td></tr>`).join('')||'<tr><td colspan="5">Nada neste recorte.</td></tr>'}</tbody></table></div>`;
 }
 function mtDrawTable(){
   const g=MT.p?.goals,host=$('#mtTable');if(!g||!host)return;
@@ -2295,10 +2461,10 @@ function mtDrawTable(){
   const val=(r,k)=>k==='name'||k==='supervisor'?r[k]:r.values[k];
   const rows=g.rows.slice().sort((a,b)=>{const x=val(a,MT.sort),y=val(b,MT.sort);if(typeof x==='string'||typeof y==='string')return String(x??'').localeCompare(String(y??''),'pt-BR')*MT.dir;return ((x??-Infinity)-(y??-Infinity))*MT.dir;});
   const head=[['name','RCA'],['supervisor','Supervisão'],...inds.map(([k,l])=>[k,l])];
-  const line=(r,cls,first,second)=>`<tr class="${cls}"><td>${first}</td><td class="ov-s">${second}</td>${inds.map(([k,,fmt])=>`<td class="num mt-cell">${mtCell(r,k,fmt,g.running)}</td>`).join('')}</tr>`;
+  const line=(r,cls,first,second,a1='',a2='')=>`<tr class="${cls}"><td${a1}>${first}</td><td class="ov-s"${a2}>${second}</td>${inds.map(([k,,fmt])=>`<td class="num mt-cell">${mtCell(r,k,fmt,g.running)}</td>`).join('')}</tr>`;
   host.innerHTML=`<table class="ov-table mp-table mt-table"><thead><tr>${head.map(([k,l],i)=>`<th data-sort-ready="1" class="${i>1?'num':''}"><button type="button" class="ct-sort ${MT.sort===k?'on':''}" data-mt-sort="${k}">${esc(l)}${MT.sort===k?(MT.dir<0?' ▼':' ▲'):''}</button></th>`).join('')}</tr></thead>
-  <tbody>${rows.map(r=>line(r,'','<b>'+esc(r.name)+'</b>',esc(r.supervisor))).join('')||`<tr><td colspan="${head.length}">Nenhum RCA ativo neste recorte.</td></tr>`}</tbody>
-  <tfoot>${g.sups.map(s=>line(s,'mt-sup','<b>Total '+esc(s.name)+'</b>',integer(s.count)+' RCAs')).join('')}${line(g.company,'mt-co','<b>Empresa</b>',integer(g.company.count)+' RCAs')}</tfoot></table>`;
+  <tbody>${rows.map(r=>line(r,'','<b>'+esc(r.name)+'</b>',esc(r.supervisor),xfAttr('rca',r.code??r.rca??r.name,r.name),xfAttr('supervisor',r.supervisor))).join('')||`<tr><td colspan="${head.length}">Nenhum RCA ativo neste recorte.</td></tr>`}</tbody>
+  <tfoot>${g.sups.map(s=>line(s,'mt-sup','<b>Total '+esc(s.name)+'</b>',integer(s.count)+' RCAs',xfAttr('supervisor',s.name))).join('')}${line(g.company,'mt-co','<b>Empresa</b>',integer(g.company.count)+' RCAs')}</tfoot></table>`;
   $$('[data-mt-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.mtSort;if(MT.sort===k)MT.dir*=-1;else{MT.sort=k;MT.dir=k==='name'||k==='supervisor'?1:-1;}mtDrawTable();});
 }
 // Mês em andamento com a chave ligada: barra empilhada = faturado + 95% em aberto + projeção pelo ritmo.
@@ -2322,7 +2488,7 @@ function mtDrawChart(){
     {type:'bar',label:'Faturado',data:data.map(x=>x.revenue),backgroundColor:data.map(x=>x.running?'#7f97cf':'#14275c'),borderRadius:6,order:2,stack:'r'},
     ...mtOpenStack(g,data),
     {type:'line',label:'Meta',data:data.map(x=>x.meta),borderColor:'#e0731e',backgroundColor:'#e0731e',borderWidth:3,pointRadius:4,pointHoverRadius:6,spanGaps:false,tension:0,order:1,stack:'meta'}
-  ]},{layout:{padding:{top:22}},plugins:{legend:{display:true,position:'top',align:'start',labels:{boxWidth:10,usePointStyle:true,font:{size:11}}},tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${ctx.raw==null?'sem meta':money(ctx.raw,true)}`}}},
+  ]},{xf:{key:'month',values:data.map(x=>g.year+'-'+x.month)},layout:{padding:{top:22}},plugins:{legend:{display:true,position:'top',align:'start',labels:{boxWidth:10,usePointStyle:true,font:{size:11}}},tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${ctx.raw==null?'sem meta':money(ctx.raw,true)}`}}},
     scales:{x:{stacked:true,grid:{display:false},border:{display:false},ticks:{color:'#5b6785',font:{size:11}}},y:{stacked:true,beginAtZero:true,grace:'12%',grid:{color:'#EEF0F5'},border:{display:false},ticks:{color:'#7A8294',font:{size:10},callback:v=>money(v,true)}}}},[top]);
 }
 
@@ -7712,7 +7878,7 @@ async function openLogMontage(id) {
   'use strict';
   if (typeof openModule !== 'function' || typeof showModules !== 'function') return;
 
-  const REP = { data: null, tab: 'painel', sub: 'xml', ocp: '', month: '', busy: false, charts: [], q: '' };
+  const REP = { data: null, tab: 'painel', sub: 'xml', ocp: '', month: '', busy: false, charts: [], q: '', pf: { mes: '', linha: '', cli: '' } };
   const qs = (s, el) => (el || document).querySelector(s);
   const qsa = (s, el) => Array.from((el || document).querySelectorAll(s));
   const h = v => String(v == null ? '' : v).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -8174,8 +8340,10 @@ async function openLogMontage(id) {
         animation: { duration: 900, easing: 'easeOutQuart' },
         plugins: { legend: { display: round || multi, position: round ? 'right' : 'bottom', labels: { boxWidth: 8, usePointStyle: true, color: '#b8c4e8', padding: 14, font: { size: 11 }, generateLabels: ch => Chart.defaults.plugins.legend.labels.generateLabels(ch).map(l => { const d = ch.data.datasets[l.datasetIndex]; if (!round && d && typeof d.hoverBackgroundColor === 'string') l.fillStyle = l.strokeStyle = d.hoverBackgroundColor; return l; }) } },
           tooltip: { backgroundColor: 'rgba(8,13,32,.96)', titleColor: '#ffffff', bodyColor: '#cbd5ff', borderColor: 'rgba(34,211,238,.45)', borderWidth: 1, padding: 12, cornerRadius: 10, titleFont: { weight: '700' }, bodyFont: { family: 'Consolas, ui-monospace, monospace' }, callbacks: { label: ctx => (multi ? ctx.dataset.label + ': ' : (round ? ctx.label + ': ' : '')) + brl(ctx.raw) } } },
-        ...(round ? { cutout: '70%' } : { scales: { x: axis(horiz), y: axis(!horiz) } }) }
+        ...(round ? { cutout: '70%' } : { scales: { x: axis(horiz), y: axis(!horiz) } }),
+        ...(opts.pick ? { onClick: (e, els) => { const i = els && els.length ? els[0].index : -1; if (i >= 0 && opts.pick.values[i] != null) opts.pick.set(opts.pick.values[i]); }, onHover: (e, els) => { const t = e && e.native && e.native.target; if (t) t.style.cursor = els && els.length ? 'pointer' : 'default'; } } : {}) }
     });
+    if (opts.pick && opts.pick.sel) { const k = opts.pick.values.indexOf(opts.pick.sel); if (k >= 0) { c.data.datasets.forEach(d => { const fade = col => typeof col === 'string' && /^#[0-9a-f]{6}$/i.test(col) ? col + '40' : 'rgba(127,143,184,.25)'; const base = Array.isArray(d.backgroundColor) ? d.backgroundColor : labels.map(() => d.hoverBackgroundColor || d.backgroundColor); d.backgroundColor = base.map((col, j) => j === k ? (typeof col === 'string' ? col : (d.hoverBackgroundColor || col)) : fade(typeof col === 'string' ? col : d.hoverBackgroundColor)); }); c.update('none'); } }
     REP.charts.push(c);
   }
 
@@ -8439,13 +8607,17 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
 
   /* ───────── seções ───────── */
   function renderPainel(body, P) {
-    const linhas = REP.data.linhas || [], cov = coverage();
+    const PF = REP.pf || (REP.pf = { mes: '', linha: '', cli: '' });
+    const all = REP.data.linhas || [], cov = coverage();
+    const mesOf = l => String(l.pagamento || '').slice(0, 7), linOf = l => linhaOf(l.categoria) || 'Outros';
+    const keep = skip => l => (skip === 'mes' || !PF.mes || mesOf(l) === PF.mes) && (skip === 'linha' || !PF.linha || linOf(l) === PF.linha) && (skip === 'cli' || !PF.cli || l.cliente === PF.cli);
+    const linhas = all.filter(keep('mes'));
     const byMonth = new Map(); linhas.forEach(l => { const m = String(l.pagamento || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) byMonth.set(m, (byMonth.get(m) || 0) + num(l.comissao)); });
     const months = Array.from(byMonth.keys()).sort();
-    const byLine = new Map(); linhas.forEach(l => { const k = linhaOf(l.categoria) || 'Outros'; byLine.set(k, (byLine.get(k) || 0) + num(l.comissao)); });
+    const byLine = new Map(); all.filter(keep('linha')).forEach(l => { const k = linOf(l); byLine.set(k, (byLine.get(k) || 0) + num(l.comissao)); });
     const LN = { SUI: 'Suínos', RUM: 'Ruminantes', AVE: 'Aves', AQU: 'Aquicultura', ADT: 'Aditivos', MP: 'Matéria-prima', PET: 'Pet', EQU: 'Equinos', VETANCO: 'Vetanco', DELAVAL: 'DeLaval', DANBRED: 'Danbred', SEMREPASSE: 'Fora do repasse' };
     const lines = Array.from(byLine.entries()).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-    const byCli = new Map(); linhas.forEach(l => byCli.set(l.cliente, (byCli.get(l.cliente) || 0) + num(l.comissao)));
+    const byCli = new Map(); all.filter(keep('cli')).forEach(l => byCli.set(l.cliente, (byCli.get(l.cliente) || 0) + num(l.comissao)));
     const top = Array.from(byCli.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
     const fut = openParcels().filter(r => r.situacao === 'A vencer'), fm = new Map(); fut.forEach(r => { const m = r.vencimento.slice(0, 7); const o = fm.get(m) || { v: 0, c: 0 }; o.v += r.valor; o.c += r.comissao || 0; fm.set(m, o); });
     const fMonths = Array.from(fm.keys()).sort().slice(0, 8);
@@ -8453,6 +8625,7 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
     body.innerHTML = `<div class="rep-card"><div class="rp-head"><div><h3>O que precisa de atenção</h3><p class="rep-sub">Clique num item para ir direto ao lugar certo.</p></div></div>
         ${P.length ? `<div class="rp-alerts">${P.map((p, i) => `<button class="rp-alert" data-i="${i}"><i style="background:${p.cor};color:${p.cor}"></i><div><b>${h(p.t)}</b><span>${h(p.d)}</span></div><em>Resolver →</em></button>`).join('')}</div>` : '<div class="rp-ok-box">✓ Tudo em dia: relatórios, notas e cadastros conferem.</div>'}
         ${cov.have.length ? `<div style="margin-top:14px"><small class="rep-note" style="display:block;margin-bottom:6px">Meses com relatório da De Heus (pela data de pagamento)</small><div class="rp-months">${monthsBetween(cov.have[0], cov.missing.length ? [cov.have[cov.have.length - 1]].concat(cov.missing).sort().pop() : cov.have[cov.have.length - 1]).map(m => cov.map.has(m) ? `<span class="rp-chip rep-ok">✓ ${monthLabel(m)}</span>` : `<span class="rp-chip rep-warn">falta ${monthLabel(m)}</span>`).join('')}</div></div>` : ''}</div>
+      ${(() => { const ch = [['mes', 'Mês', PF.mes && monthLabel(PF.mes)], ['linha', 'Linha', PF.linha && (LN[PF.linha] || PF.linha)], ['cli', 'Cliente', PF.cli]].filter(x => x[2]); return `<div class="xf-bar rp-xf">${ch.length ? `<span class="xf-k">Filtrado por</span>${ch.map(x => `<span class="xf-chip is-click">${h(x[1])}: <b>${h(x[2])}</b><button type="button" class="xf-x" data-rp-xf="${x[0]}" aria-label="Tirar filtro">×</button></span>`).join('')}<button type="button" class="xf-clear" data-rp-xf="*">Limpar filtros</button>` : '<span class="xf-hint">Dica: clique numa barra ou fatia para filtrar os gráficos de comissão. Clique de novo para desfazer.</span>'}</div>`; })()}
       <div class="rp-grid">
         <div class="rep-card wide"><h3>Comissão recebida por mês</h3><p class="rep-sub">Comissão da De Heus pela data em que o cliente pagou.</p><div class="rp-chart"><canvas id="rpChMes"></canvas></div></div>
         <div class="rep-card"><h3>Comissão por linha</h3><p class="rep-sub">Todos os relatórios enviados.</p><div class="rp-chart"><canvas id="rpChLinha"></canvas></div></div>
@@ -8461,9 +8634,12 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
         <div class="rep-card"><h3>Repasse de ${h(monthLabel(REP.month))}</h3><p class="rep-sub">Quanto cada pessoa recebe no mês.</p><div class="rp-chart"><canvas id="rpChRep"></canvas></div></div>
       </div>`;
     qsa('.rp-alert', body).forEach(b => b.onclick = () => { const p = P[+b.dataset.i]; if (p.f) REP.concFilter = p.f; go(p.go, p.sub); });
-    chart('rpChMes', 'bar', months.map(monthLabel), [{ label: 'Comissão', data: months.map(m => r2(byMonth.get(m))) }]);
-    chart('rpChLinha', 'doughnut', lines.map(x => LN[x[0]] || x[0]), [{ data: lines.map(x => r2(x[1])) }]);
-    chart('rpChCli', 'bar', top.map(x => cut(x[0], 26)), [{ label: 'Comissão', data: top.map(x => r2(x[1])), backgroundColor: '#22d3ee' }], { horizontal: true });
+    const redraw = () => { REP.charts.forEach(c => { try { c.destroy(); } catch (e) { } }); REP.charts = []; renderPainel(body, P); };
+    const pick = (key, values) => ({ key, values, sel: PF[key], set: v => { PF[key] = PF[key] === v ? '' : v; redraw(); } });
+    qsa('[data-rp-xf]', body).forEach(b => b.onclick = () => { const k = b.dataset.rpXf; if (k === '*') PF.mes = PF.linha = PF.cli = ''; else PF[k] = ''; redraw(); });
+    chart('rpChMes', 'bar', months.map(monthLabel), [{ label: 'Comissão', data: months.map(m => r2(byMonth.get(m))) }], { pick: pick('mes', months) });
+    chart('rpChLinha', 'doughnut', lines.map(x => LN[x[0]] || x[0]), [{ data: lines.map(x => r2(x[1])) }], { pick: pick('linha', lines.map(x => x[0])) });
+    chart('rpChCli', 'bar', top.map(x => cut(x[0], 26)), [{ label: 'Comissão', data: top.map(x => r2(x[1])), backgroundColor: '#22d3ee' }], { horizontal: true, pick: pick('cli', top.map(x => x[0])) });
     chart('rpChRec', 'bar', fMonths.map(monthLabel), [{ label: 'Valor das parcelas', data: fMonths.map(m => r2(fm.get(m).v)), backgroundColor: '#6366f1' }, { label: 'Comissão estimada', data: fMonths.map(m => r2(fm.get(m).c)), backgroundColor: '#22d3ee' }]);
     chart('rpChRep', 'bar', div.people.slice(0, 12).map(p => cut(p.pessoa, 22)), [{ label: 'Repasse', data: div.people.slice(0, 12).map(p => p.total), backgroundColor: '#34d399' }], { horizontal: true });
   }
