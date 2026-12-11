@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/a5e5a6184ee81918bc8b8def353e750813fa66b5/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/64746922512d064dbb05e3258bf156284ac11e44/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -2122,7 +2122,7 @@ function biValidate_(input){
  const text=(v,max)=>{if(typeof v!=='string'||v.length>max)throw new Error('Texto inválido.');return v.trim();};
  const statuses=(v)=>{if(!Array.isArray(v)||v.some(x=>['PENDENTE','LIBERADO','BLOQUEADO'].indexOf(x)<0))throw new Error('Posição de pedido inválida.');return [...new Set(v)];};
  Object.keys(d.settings).forEach(k=>{const v=s[k]===undefined?d.settings[k]:s[k];if(['compact','animation','autoRefresh'].indexOf(k)>=0){if(typeof v!=='boolean')throw new Error('Preferência inválida.');out.settings[k]=v;}else if(k==='shortDays'||k==='longDays')out.settings[k]=integer(v,1,3650,k);else if(k==='warning'||k==='success')out.settings[k]=integer(v,0,300,k);else if(k==='decimals')out.settings[k]=integer(v,0,2,k);else if(k==='openStatuses'||k==='projectionStatuses')out.settings[k]=statuses(v);else if(k==='refreshMinutes')out.settings[k]=choose(v,[1,5,10,15,30],k);else if(k==='cutoff')out.settings[k]=choose(v,['previous','selected'],k);else if(k==='defaultPeriod')out.settings[k]=choose(v,['latest','current','previous'],k);else if(k==='density')out.settings[k]=choose(v,['compact','comfortable'],k);else if(k==='defaultPage')out.settings[k]=text(v,50);});
- if(out.settings.longDays<=out.settings.shortDays)throw new Error('O longo prazo deve começar depois do curto prazo.');
+ if(out.settings.longDays<=out.settings.shortDays)throw new Error('A faixa de perdidos deve começar depois do curto prazo.');
  if(out.settings.success<=out.settings.warning)throw new Error('A faixa de meta atingida deve ser maior que a faixa de atenção.');
  const built=['overview','pedidos','carteira','produtos','cidades','metas','history'];
  if(!Array.isArray(input.pages)||input.pages.length>20)throw new Error('Use até 20 páginas personalizadas.');
@@ -5531,11 +5531,11 @@ function teamsView_(user,payload) {
   const groupCounts=Object.fromEntries(['other','health'].map(key=>[key,aux.rcas.filter(person=>activeAllowed(person.code)&&groups.get(String(person.code))===key).length]));
   const canMargin=['ADMIN','DIRETOR','GERENTE'].includes(user.perfil);
   const version=SCRIPT_PROPS.getProperty('SNAPSHOT_UPDATED_AT')||'';
-  const key='TEAMS_VIEW_V3_'+digestHex_(JSON.stringify([month,today,version,f,group,user.login,user.perfil,user.accessVersion,user.supervisor,user.cod_rca,aux.goals,reference,
+  const key='TEAMS_VIEW_V4_'+digestHex_(JSON.stringify([month,today,version,f,group,user.login,user.perfil,user.accessVersion,user.supervisor,user.cod_rca,aux.goals,reference,
     aux.rcas.map(person=>[person.code,person.name,person.supervisor,person.active,groups.get(String(person.code))])])).slice(0,40);
   const cache=CacheService.getScriptCache(),saved=centralCacheRead_(cache,key);
   if(saved)return saved;
-  const buckets=new Map(),overall=teamsBucket_(),bySupervisor=new Map(),byTeam=new Map();
+  const buckets=new Map(),overall=teamsBucket_(),bySupervisor=new Map(),byTeam=new Map(),depsByRca=new Map();
   for(const rca of aux.rcas)if(sellerAllowed(rca.code))buckets.set(String(rca.code),teamsBucket_());
   const monthly=teamsSalesMonth_(month,version,today),lastBilled=monthly.lastBilled;
   for(const sale of monthly.records){
@@ -5545,6 +5545,9 @@ function teamsView_(user,payload) {
     if(region.length&&!region.includes(norm_(aux.routeMap.get(rca+'|'+norm_(sale.city))||'')))continue;
     if(supplierProducts&&!supplierProducts.has(String(sale.product)))continue;
     teamsAddSale_(buckets.get(String(rca)),sale);teamsAddSale_(overall,sale);
+    // Aba Departamentos da Visão equipes: faturado de cada RCA por departamento.
+    if(!depsByRca.has(String(rca)))depsByRca.set(String(rca),new Map());
+    {const deps=depsByRca.get(String(rca));deps.set(sale.department,(deps.get(sale.department)||0)+sale.value);}
     if(group==='all'){
       const sup=String(catalog.get(String(rca))?.supervisor||'Sem supervisor'),team=groups.get(String(rca))||'other';
       if(!bySupervisor.has(sup))bySupervisor.set(sup,teamsBucket_());if(!byTeam.has(team))byTeam.set(team,teamsBucket_());
@@ -5563,7 +5566,11 @@ function teamsView_(user,payload) {
       if(goalsInScope.length===1)goals[indicator]=goalsInScope[0].value;
     }
     const projected=calendar.factor==null?null:actual.revenue*calendar.factor;
-    return {code:Number(code),name:person.name||'RCA '+code,supervisor:person.supervisor||'Sem supervisor',active:true,teamGroup:groups.get(code)||'other',...actual,goals,
+    // Realizado e meta por departamento (com fornecedor escolhido não existe meta, como no total).
+    const departmentsDetail={};
+    for(const [name,value] of depsByRca.get(code)||[])departmentsDetail[name]={revenue:value,goal:null};
+    if(!supplierProducts)for(const goal of values){if(!departmentsDetail[goal.department])departmentsDetail[goal.department]={revenue:0,goal:null};departmentsDetail[goal.department].goal=(departmentsDetail[goal.department].goal||0)+goal.value;}
+    return {code:Number(code),departments:departmentsDetail,name:person.name||'RCA '+code,supervisor:person.supervisor||'Sem supervisor',active:true,teamGroup:groups.get(code)||'other',...actual,goals,
       attainment:goals.revenue?actual.revenue/goals.revenue*100:null,projected,projectedAttainment:goals.revenue&&projected!=null?projected/goals.revenue*100:null};
   });
   const supervisorSummary=group==='all'?[...bySupervisor].map(([name,bucket])=>({name,...teamsMetrics_(bucket,canMargin)})):null;
