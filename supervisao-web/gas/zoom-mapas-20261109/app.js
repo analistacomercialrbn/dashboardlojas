@@ -8450,11 +8450,11 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
 // ===== Fechamento da semana (programação e atendimentos da plataforma Força de Vendas) =====
 // Só leitura. Os números vêm da plataforma pelo Apps Script (ação "planning"), já filtrados pelo recorte do usuário.
 // Conversão = atendimento realizado com pedido ligado na plataforma; "declarou venda" é o que o vendedor marcou.
-const PL={data:null,week:'',supervisor:'Todos',loading:false};
+const PL={data:null,week:'',supervisor:'Todos',loading:false,view:'geral',rca:'',charts:[]};
 function plStyle(){
- if($('#plStyle1'))return;
- const s=document.createElement('style');s.id='plStyle1';
- s.textContent=`.pl{color:var(--tv-ink,#24354d)}.pl-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px}.pl-bar label{font-size:12px;color:var(--tv-soft,#6f7f94);font-weight:600}.pl-bar select{padding:7px 10px;border-radius:10px;border:1px solid var(--tv-line,#e3e9f1);background:#fff;font:inherit;font-size:13px}.pl-chip{padding:7px 12px;border-radius:999px;border:1px solid var(--tv-line,#e3e9f1);background:#fff;cursor:pointer;font:inherit;font-size:13px;color:var(--tv-ink,#24354d)}.pl-chip.on{background:var(--tv-navy,#223d75);border-color:var(--tv-navy,#223d75);color:#fff}.pl-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 14px}.pl-kpi{background:#fff;border:1px solid var(--tv-line,#e3e9f1);border-radius:14px;padding:14px 16px}.pl-kpi small{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--tv-soft,#6f7f94);font-weight:700}.pl-kpi b{display:block;font-size:26px;margin:6px 0 2px;color:var(--tv-navy,#223d75)}.pl-kpi span{font-size:12px;color:var(--tv-soft,#6f7f94)}.pl-good{color:var(--tv-green,#23a570)!important}.pl-warn{color:var(--tv-yellow,#d6a51f)!important}.pl-bad{color:var(--tv-red,#cd5b58)!important}.pl-table{width:100%;border-collapse:collapse;font-size:13px}.pl-table th{position:sticky;top:0;background:#f4f6fa;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--tv-soft,#6f7f94);padding:9px 8px;border-bottom:1px solid var(--tv-line,#e3e9f1);white-space:nowrap}.pl-table th:first-child,.pl-table td:first-child{text-align:left}.pl-table td{text-align:right;padding:8px;border-bottom:1px solid var(--tv-line,#e3e9f1);white-space:nowrap}.pl-table tr.pl-sup td{background:#eef2f8;font-weight:700}.pl-table tr.pl-total td{background:var(--tv-navy,#223d75);color:#fff;font-weight:700}.pl-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}.pl-tag.ok{background:#e3f6ee;color:var(--tv-green,#23a570)}.pl-tag.no{background:#fbe9e8;color:var(--tv-red,#cd5b58)}.pl-note{font-size:12px;color:var(--tv-soft,#6f7f94);margin:10px 2px 0;line-height:1.5}.pl-missing{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.pl-missing span{background:#fbe9e8;color:var(--tv-red,#cd5b58);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600}`;
+ if($('#plStyle2'))return;
+ const s=document.createElement('style');s.id='plStyle2';
+ s.textContent=`.pl{color:var(--tv-ink,#24354d)}.pl-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px}.pl-bar label{font-size:12px;color:var(--tv-soft,#6f7f94);font-weight:600}.pl-bar select{padding:7px 10px;border-radius:10px;border:1px solid var(--tv-line,#e3e9f1);background:#fff;font:inherit;font-size:13px}.pl-chip{padding:7px 12px;border-radius:999px;border:1px solid var(--tv-line,#e3e9f1);background:#fff;cursor:pointer;font:inherit;font-size:13px;color:var(--tv-ink,#24354d)}.pl-chip.on{background:var(--tv-navy,#223d75);border-color:var(--tv-navy,#223d75);color:#fff}.pl-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 14px}.pl-kpi{background:#fff;border:1px solid var(--tv-line,#e3e9f1);border-radius:14px;padding:14px 16px}.pl-kpi small{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--tv-soft,#6f7f94);font-weight:700}.pl-kpi b{display:block;font-size:26px;margin:6px 0 2px;color:var(--tv-navy,#223d75)}.pl-kpi span{font-size:12px;color:var(--tv-soft,#6f7f94)}.pl-good{color:var(--tv-green,#23a570)!important}.pl-warn{color:var(--tv-yellow,#d6a51f)!important}.pl-bad{color:var(--tv-red,#cd5b58)!important}.pl-table{width:100%;border-collapse:collapse;font-size:13px}.pl-table th{position:sticky;top:0;background:#f4f6fa;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--tv-soft,#6f7f94);padding:9px 8px;border-bottom:1px solid var(--tv-line,#e3e9f1);white-space:nowrap}.pl-table th:first-child,.pl-table td:first-child{text-align:left}.pl-table td{text-align:right;padding:8px;border-bottom:1px solid var(--tv-line,#e3e9f1);white-space:nowrap}.pl-table tr.pl-sup td{background:#eef2f8;font-weight:700}.pl-table tr.pl-total td{background:var(--tv-navy,#223d75);color:#fff;font-weight:700}.pl-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}.pl-tag.ok{background:#e3f6ee;color:var(--tv-green,#23a570)}.pl-tag.no{background:#fbe9e8;color:var(--tv-red,#cd5b58)}.pl-note{font-size:12px;color:var(--tv-soft,#6f7f94);margin:10px 2px 0;line-height:1.5}.pl-missing{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.pl-missing span{background:#fbe9e8;color:var(--tv-red,#cd5b58);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600}.pl-weeks{margin-top:-4px}.pl-seg{display:inline-flex;border:1px solid var(--tv-line,#e3e9f1);border-radius:999px;overflow:hidden;background:#fff}.pl-seg button{border:0;background:transparent;padding:8px 14px;font:inherit;font-size:13px;font-weight:600;color:var(--tv-soft,#6f7f94);cursor:pointer}.pl-seg button.on{background:var(--tv-navy,#223d75);color:#fff}.pl-grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:14px}.pl-grid2 .panel{margin-bottom:0}.pl-panel{min-width:0}.pl-sub{font-size:12px;color:var(--tv-soft,#6f7f94);margin:-4px 0 10px}.pl-box{position:relative;width:100%}.pl-acc{background:var(--tv-navy,#223d75);color:#fff;border-radius:16px;padding:14px 18px;margin:0 0 14px}.pl-acc-title{font-size:11px;letter-spacing:.05em;text-transform:uppercase;opacity:.75;font-weight:700;margin-bottom:8px}.pl-acc-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.pl-acc-row small{display:block;font-size:11px;opacity:.75}.pl-acc-row b{display:block;font-size:22px;margin-top:2px}.pl-acc-row span{font-size:12px;opacity:.8}.pl-details summary{cursor:pointer;font-weight:700;color:var(--tv-navy,#223d75)}.pl-details[open] summary{margin-bottom:12px}.pl-head{display:flex;align-items:center;gap:14px;margin:0 0 14px}.pl-head h2{margin:0;font-size:20px;color:var(--tv-navy,#223d75)}.pl-head span{font-size:12px;color:var(--tv-soft,#6f7f94)}.pl-empty{color:var(--tv-soft,#6f7f94)}.pl-group{display:flex;align-items:baseline;gap:10px;margin:18px 2px 8px}.pl-group h3{margin:0;font-size:15px;color:var(--tv-navy,#223d75)}.pl-group span{font-size:12px;color:var(--tv-soft,#6f7f94)}.pl-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}.pl-card{background:#fff;border:1px solid var(--tv-line,#e3e9f1);border-radius:14px;padding:14px;cursor:pointer;transition:box-shadow .15s,border-color .15s}.pl-card:hover,.pl-card:focus{border-color:var(--tv-navy,#223d75);box-shadow:0 4px 14px rgba(34,61,117,.12);outline:none}.pl-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}.pl-card-top b{font-size:14px;color:var(--tv-ink,#24354d)}.pl-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}.pl-nums small{display:block;font-size:10px;color:var(--tv-soft,#6f7f94);text-transform:uppercase;letter-spacing:.03em}.pl-nums b{font-size:15px;color:var(--tv-navy,#223d75)}.pl-prog{margin:6px 0}.pl-prog div{display:flex;justify-content:space-between;font-size:12px;color:var(--tv-soft,#6f7f94);margin-bottom:3px}.pl-prog i{display:block;height:6px;border-radius:999px;background:#eef1f6;overflow:hidden}.pl-prog em{display:block;height:100%;border-radius:999px;background:var(--tv-navy,#223d75)}.pl-prog em.pl-good{background:var(--tv-green,#23a570)}.pl-prog em.pl-warn{background:var(--tv-yellow,#d6a51f)}.pl-prog em.pl-bad{background:var(--tv-red,#cd5b58)}.pl-spark{position:relative;height:60px;margin-top:10px}.pl-spark-note{font-size:10px;color:var(--tv-soft,#6f7f94);text-align:right;margin-top:2px}`;
  document.head.append(s);
 }
 function plAddDays(iso,n){const d=new Date(iso+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
@@ -8473,8 +8473,98 @@ async function plLoad(force){
  // Da sexta em diante abre a semana atual; antes disso, o fechamento da semana passada.
  if(!PL.week||PL.week>cur)PL.week=dow>=4?cur:plAddDays(cur,-7);
 }
+// Gráficos do Fechamento da semana. Cada desenho entra em PL.charts e em state.charts, para sumir ao trocar de página.
+const PL_C={navy:'#223d75',blue:'#5b8def',sky:'#b9cff5',green:'#23a570',yellow:'#d6a51f',red:'#cd5b58',gray:'#c3cbd8',purple:'#7c6bd6'};
+const PL_TIP={backgroundColor:'#fff',titleColor:'#1E285F',bodyColor:'#4D556B',borderColor:'#D9DDEA',borderWidth:1,padding:10};
+const PL_TICK={color:'#7A8294',font:{size:10}};
+function plKill(){
+ const old=PL.charts||[];old.forEach(ch=>{try{ch.destroy()}catch{}});
+ state.charts=state.charts.filter(ch=>!old.includes(ch));PL.charts=[];
+}
+function plChart(id,cfg){
+ const el=document.getElementById(id);if(!el||typeof Chart==='undefined')return null;
+ cfg.options=Object.assign({responsive:true,maintainAspectRatio:false,animation:{duration:350}},cfg.options||{});
+ const ch=new Chart(el,cfg);PL.charts.push(ch);state.charts.push(ch);return ch;
+}
+const plShort=iso=>{const a=iso.split('-');return `${a[2]}/${a[1]}`;};
+function plSeries(rows,weeks){return weeks.map(w=>plSum(rows.filter(l=>l.semana===w)));}
+function plPanel(title,body,sub=''){return `<div class="panel pl-panel"><div class="panel-title-row"><h3>${title}</h3></div>${sub?`<p class="pl-sub">${sub}</p>`:''}${body}</div>`;}
+function plKpis(t,extra){
+ const visited=plRate(t.realizados,t.realizados+t.pendentes),conv=plRate(t.com_pedido,t.realizados);
+ const kpi=(label,value,note,cls='')=>`<div class="pl-kpi"><small>${label}</small><b class="${cls}">${value}</b><span>${note}</span></div>`;
+ return `<div class="pl-kpis">
+  ${kpi('Programados',integer(t.programados),`${integer(t.pelo_rca)} pelo vendedor · ${integer(t.pela_gestao)} pela gestão · ${integer(t.programados_antes_da_semana)} antes da semana começar`)}
+  ${kpi('Atendidos',integer(t.realizados),`${pct(visited)} dos que já passaram da data · ${integer(t.pendentes)} sem registro`,plRateCls(visited,85,70))}
+  ${kpi('Viraram pedido',integer(t.com_pedido),`${pct(conv)} dos atendidos · ${money(t.valor_pedidos,true)} em pedidos`,plRateCls(conv,30,15))}
+  ${kpi('Vendedor marcou venda',integer(t.declarou_venda),`${pct(plRate(t.declarou_venda,t.realizados))} dos atendidos · ${money(t.valor_negociado,true)} negociado`)}
+  ${kpi('Cancelados e reagendados',integer(t.cancelados+t.reagendados),`${integer(t.cancelados)} cancelados · ${integer(t.reagendados)} reagendados`)}
+  ${extra||''}
+ </div>`;
+}
+// Bloco de gráficos usado na visão geral e no detalhe de um vendedor (p = prefixo dos ids).
+function plChartsHtml(p,acc){
+ const box=(id,h=260)=>`<div class="pl-box" style="height:${h}px"><canvas id="${p}${id}"></canvas></div>`;
+ return `<div class="pl-grid2">
+  ${plPanel('Do programado ao pedido',box('Funnel',230),'Quantos clientes passaram por cada etapa na semana escolhida.')}
+  ${plPanel('Situação dos programados',box('Status',230),'O que aconteceu com cada cliente programado.')}
+ </div>
+ <div class="pl-acc">${acc}</div>
+ <div class="pl-grid2">
+  ${plPanel('Semana a semana',box('Weeks'),'Barras com as quantidades e linha com a % que virou pedido. Clique numa semana para abrir ela.')}
+  ${plPanel('Acumulado das 8 semanas',box('Acc'),'Quanto foi somando de uma semana para a outra.')}
+ </div>
+ <div class="pl-grid2">
+  ${plPanel('Como os clientes foram atendidos',box('Types',220))}
+  ${plPanel('Quem programou e quando',box('Who',220))}
+ </div>`;
+}
+function plAccStrip(series){
+ const a=plSum([]);series.forEach(s=>Object.keys(a).forEach(k=>a[k]+=s[k]));
+ const item=(label,value,note='')=>`<div><small>${label}</small><b>${value}</b>${note?`<span>${note}</span>`:''}</div>`;
+ return `<div class="pl-acc-title">No acumulado das 8 semanas</div><div class="pl-acc-row">
+  ${item('Programados',integer(a.programados))}
+  ${item('Atendidos',integer(a.realizados),pct(plRate(a.realizados,a.realizados+a.pendentes)))}
+  ${item('Viraram pedido',integer(a.com_pedido),pct(plRate(a.com_pedido,a.realizados))+' dos atendidos')}
+  ${item('Valor em pedidos',money(a.valor_pedidos,true))}
+  ${item('Faturado',money(a.valor_faturado,true))}
+ </div>`;
+}
+function plDrawCharts(p,t,series,weeks){
+ const sel=weeks.indexOf(PL.week);
+ plChart(p+'Funnel',{type:'bar',data:{labels:['Programados','Atendidos','Marcou venda','Viraram pedido'],datasets:[{data:[t.programados,t.realizados,t.declarou_venda,t.com_pedido],backgroundColor:[PL_C.sky,PL_C.navy,PL_C.blue,PL_C.green],borderRadius:6,barThickness:30}]},
+  options:{indexAxis:'y',layout:{padding:{right:40}},plugins:{legend:{display:false},tooltip:PL_TIP,barValueLabels:{display:true,formatter:v=>{const pc=t.programados>0?Math.round(v/t.programados*100):0;return `${integer(v)} (${pc}%)`;}}},scales:{x:{display:false,beginAtZero:true},y:{grid:{display:false},border:{display:false},ticks:{color:'#24354d',font:{size:12,weight:'600'}}}}}});
+ const st=[t.realizados,t.pendentes,t.futuros,t.reagendados,t.cancelados];
+ plChart(p+'Status',{type:'doughnut',data:{labels:['Atendidos','Sem registro','Ainda vão acontecer','Reagendados','Cancelados'],datasets:[{data:st,backgroundColor:[PL_C.green,PL_C.yellow,PL_C.sky,PL_C.purple,PL_C.red],borderWidth:2,borderColor:'#fff'}]},
+  options:{cutout:'62%',plugins:{legend:{position:'right',labels:{boxWidth:10,usePointStyle:true,font:{size:11}}},tooltip:PL_TIP}}});
+ const labels=weeks.map(w=>plShort(w)),fade=(c,i)=>i===sel?c:c+'99';
+ plChart(p+'Weeks',{data:{labels,datasets:[
+   {type:'bar',label:'Programados',data:series.map(s=>s.programados),backgroundColor:weeks.map((w,i)=>fade(PL_C.sky,i)),borderRadius:4,order:2},
+   {type:'bar',label:'Atendidos',data:series.map(s=>s.realizados),backgroundColor:weeks.map((w,i)=>fade(PL_C.navy,i)),borderRadius:4,order:2},
+   {type:'bar',label:'Viraram pedido',data:series.map(s=>s.com_pedido),backgroundColor:weeks.map((w,i)=>fade(PL_C.green,i)),borderRadius:4,order:2},
+   {type:'line',label:'% virou pedido',data:series.map(s=>plRate(s.com_pedido,s.realizados)),yAxisID:'y2',borderColor:PL_C.yellow,backgroundColor:PL_C.yellow,tension:.3,pointRadius:3,order:1}]},
+  options:{interaction:{mode:'index',intersect:false},onClick:(e,els)=>{if(els.length){const w=weeks[els[0].index];setTimeout(()=>{PL.week=w;renderPlanning();},0);}},
+   plugins:{legend:{display:true,position:'bottom',labels:{boxWidth:9,usePointStyle:true,font:{size:10}}},tooltip:Object.assign({},PL_TIP,{callbacks:{label:ctx=>ctx.dataset.yAxisID==='y2'?`${ctx.dataset.label}: ${pct(ctx.raw)}`:`${ctx.dataset.label}: ${integer(ctx.raw)}`}})},
+   scales:{x:{grid:{display:false},ticks:PL_TICK},y:{beginAtZero:true,grid:{color:'#EEF0F5'},border:{display:false},ticks:PL_TICK},y2:{position:'right',beginAtZero:true,suggestedMax:50,grid:{display:false},border:{display:false},ticks:Object.assign({},PL_TICK,{callback:v=>v+'%'})}}}});
+ const run=k=>{let s=0;return series.map(x=>s+=x[k]);};
+ plChart(p+'Acc',{type:'line',data:{labels,datasets:[
+   {label:'Programados',data:run('programados'),borderColor:PL_C.blue,backgroundColor:PL_C.sky+'55',fill:true,tension:.3,pointRadius:2},
+   {label:'Atendidos',data:run('realizados'),borderColor:PL_C.navy,backgroundColor:PL_C.navy+'22',fill:true,tension:.3,pointRadius:2},
+   {label:'Viraram pedido',data:run('com_pedido'),borderColor:PL_C.green,backgroundColor:PL_C.green+'33',fill:true,tension:.3,pointRadius:2}]},
+  options:{interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,position:'bottom',labels:{boxWidth:9,usePointStyle:true,font:{size:10}}},tooltip:Object.assign({},PL_TIP,{callbacks:{label:ctx=>`${ctx.dataset.label}: ${integer(ctx.raw)}`,afterBody:items=>{const i=items[0]?.dataIndex;return i==null?'':`Valor em pedidos: ${money(run('valor_pedidos')[i],true)}`;}}})},
+   scales:{x:{grid:{display:false},ticks:PL_TICK},y:{beginAtZero:true,grid:{color:'#EEF0F5'},border:{display:false},ticks:PL_TICK}}}});
+ plChart(p+'Types',{type:'doughnut',data:{labels:['Presencial','Ligação','Cotação','Online'],datasets:[{data:[t.presencial,t.ligacao,t.cotacao,t.online],backgroundColor:[PL_C.navy,PL_C.blue,PL_C.yellow,PL_C.purple],borderWidth:2,borderColor:'#fff'}]},
+  options:{cutout:'62%',plugins:{legend:{position:'right',labels:{boxWidth:10,usePointStyle:true,font:{size:11}}},tooltip:PL_TIP}}});
+ const during=Math.max(t.programados-t.programados_antes_da_semana,0);
+ plChart(p+'Who',{type:'bar',data:{labels:['Quem programou','Quando programou'],datasets:[
+   {label:'Pelo vendedor',data:[t.pelo_rca,null],backgroundColor:PL_C.navy,stack:'s'},
+   {label:'Pela gestão',data:[t.pela_gestao,null],backgroundColor:PL_C.sky,stack:'s'},
+   {label:'Antes da semana começar',data:[null,t.programados_antes_da_semana],backgroundColor:PL_C.green,stack:'s'},
+   {label:'Durante a semana',data:[null,during],backgroundColor:PL_C.yellow,stack:'s'}]},
+  options:{indexAxis:'y',plugins:{legend:{display:true,position:'bottom',labels:{boxWidth:9,usePointStyle:true,font:{size:10}}},tooltip:Object.assign({},PL_TIP,{filter:i=>i.raw!=null})},
+   scales:{x:{stacked:true,beginAtZero:true,grid:{color:'#EEF0F5'},border:{display:false},ticks:PL_TICK},y:{stacked:true,grid:{display:false},border:{display:false},ticks:{color:'#24354d',font:{size:12,weight:'600'}}}}}});
+}
 async function renderPlanning(force){
- plStyle();
+ plStyle();plKill();
  const c=$('#content');if(!c)return;
  c.classList.remove('visual-page');delete c.dataset.presentation;
  $('#pageTitle').textContent='Fechamento da semana';$('#pageSubtitle').textContent='Programação, atendimentos e pedidos dos vendedores na plataforma de atendimento';$('#periodChip').textContent='';
@@ -8488,42 +8578,96 @@ async function renderPlanning(force){
  const sups=[...new Set(all.map(l=>l.supervisor))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
  if(PL.supervisor!=='Todos'&&!sups.includes(PL.supervisor))PL.supervisor='Todos';
  const inSup=l=>PL.supervisor==='Todos'||l.supervisor===PL.supervisor;
- const week=all.filter(l=>l.semana===PL.week&&inSup(l)),nextRows=all.filter(l=>l.semana===next&&inSup(l));
+ const scoped=all.filter(inSup);
+ const week=scoped.filter(l=>l.semana===PL.week),nextRows=scoped.filter(l=>l.semana===next);
  // Vendedores que usam a plataforma: aparecem em alguma semana do período.
- const people=new Map();all.filter(inSup).forEach(l=>{if(!people.has(l.cod_rca))people.set(l.cod_rca,{cod_rca:l.cod_rca,rca_nome:l.rca_nome,supervisor:l.supervisor});});
- const byRca=new Map(week.map(l=>[l.cod_rca,l])),nextBy=new Map(nextRows.map(l=>[l.cod_rca,l]));
+ const people=new Map();scoped.forEach(l=>{if(!people.has(String(l.cod_rca)))people.set(String(l.cod_rca),{cod_rca:String(l.cod_rca),rca_nome:l.rca_nome,supervisor:l.supervisor});});
+ if(PL.rca&&!people.has(PL.rca))PL.rca='';
+ if(PL.rca)PL.view='rca';
+ const byRca=new Map(week.map(l=>[String(l.cod_rca),l])),nextBy=new Map(nextRows.map(l=>[String(l.cod_rca),l]));
  const t=plSum(week),tn=plSum(nextRows);
+ const nextQty=code=>nextBy.get(String(code))?.programados||0;
  const weeks=[];for(let w=plAddDays(cur,-49);w<=cur;w=plAddDays(w,7))weeks.push(w);
- const visited=plRate(t.realizados,t.realizados+t.pendentes),conv=plRate(t.com_pedido,t.realizados);
- const missing=[...people.values()].filter(p=>!(nextBy.get(p.cod_rca)?.programados>0)).sort((a,b)=>a.rca_nome.localeCompare(b.rca_nome,'pt-BR'));
- const chips=weeks.map(w=>`<button type="button" class="pl-chip ${w===PL.week?'on':''}" data-week="${w}">${w===cur?'Esta semana':w===plAddDays(cur,-7)?'Semana passada':plWeekLabel(w)}</button>`).join('');
- const kpi=(label,value,note,cls='')=>`<div class="pl-kpi"><small>${label}</small><b class="${cls}">${value}</b><span>${note}</span></div>`;
- const row=(name,r,n,cls='')=>{const vis=plRate(r.realizados,r.realizados+r.pendentes),cv=plRate(r.com_pedido,r.realizados);return `<tr class="${cls}"><td>${esc(name)}</td><td>${integer(r.programados)}</td><td>${integer(r.programados_antes_da_semana)}</td><td>${money(r.previsto,true)}</td><td>${integer(r.realizados)}</td><td class="${cls?'':plRateCls(vis,85,70)}">${pct(vis)}</td><td>${integer(r.pendentes)}</td><td>${integer(r.cancelados+r.reagendados)}</td><td>${integer(r.com_pedido)}</td><td class="${cls?'':plRateCls(cv,30,15)}">${pct(cv)}</td><td>${money(r.valor_pedidos,true)}</td><td>${integer(r.declarou_venda)}</td><td>${n}</td></tr>`;};
- const nextCell=code=>{const q=nextBy.get(code)?.programados||0;return q>0?`<span class="pl-tag ok">${integer(q)} clientes</span>`:'<span class="pl-tag no">Não programou</span>';};
- let body='';
- const groups=new Map();[...people.values()].forEach(p=>{if(!groups.has(p.supervisor))groups.set(p.supervisor,[]);groups.get(p.supervisor).push(p);});
- [...groups.keys()].sort((a,b)=>a.localeCompare(b,'pt-BR')).forEach(sup=>{
-  const list=groups.get(sup).sort((a,b)=>a.rca_nome.localeCompare(b.rca_nome,'pt-BR'));
-  const rows=list.map(p=>byRca.get(p.cod_rca)).filter(Boolean),ok=list.filter(p=>(nextBy.get(p.cod_rca)?.programados||0)>0).length;
-  body+=row(sup,plSum(rows),`${ok} de ${list.length} programaram`,'pl-sup');
-  list.forEach(p=>{const r=byRca.get(p.cod_rca)||plSum([]);body+=row(p.rca_nome,r,nextCell(p.cod_rca));});
- });
- body+=row('Total',t,`${people.size-missing.length} de ${people.size} programaram`,'pl-total');
- c.innerHTML=`<div class="pl">
-  <div class="pl-bar">${chips}<label>Supervisão <select id="plSup"><option value="Todos">Todas</option>${sups.map(s=>`<option ${s===PL.supervisor?'selected':''}>${esc(s)}</option>`).join('')}</select></label><button type="button" class="pl-chip" id="plReload">↻ Atualizar</button></div>
-  <div class="pl-kpis">
-   ${kpi('Programados',integer(t.programados),`${integer(t.pelo_rca)} pelo vendedor · ${integer(t.pela_gestao)} pela gestão · ${integer(t.programados_antes_da_semana)} antes da semana começar`)}
-   ${kpi('Atendidos',integer(t.realizados),`${pct(visited)} dos que já passaram da data · ${integer(t.pendentes)} sem registro`,plRateCls(visited,85,70))}
-   ${kpi('Viraram pedido',integer(t.com_pedido),`${pct(conv)} dos atendidos · ${money(t.valor_pedidos,true)} em pedidos`,plRateCls(conv,30,15))}
-   ${kpi('Vendedor marcou venda',integer(t.declarou_venda),`${pct(plRate(t.declarou_venda,t.realizados))} dos atendidos · ${money(t.valor_negociado,true)} negociado`)}
-   ${kpi('Cancelados e reagendados',integer(t.cancelados+t.reagendados),`${integer(t.cancelados)} cancelados · ${integer(t.reagendados)} reagendados`)}
-   ${kpi('Semana seguinte',`${integer(people.size-missing.length)} de ${integer(people.size)}`,`vendedores já programaram · ${integer(tn.programados)} clientes`,missing.length?'pl-warn':'pl-good')}
-  </div>
-  ${missing.length?`<div class="panel"><div class="panel-title-row"><h3>Ainda não programaram a semana de ${plWeekLabel(next)}</h3></div><div class="pl-missing">${missing.map(p=>`<span>${esc(p.rca_nome)}</span>`).join('')}</div></div>`:''}
-  <div class="panel"><div class="panel-title-row"><h3>Semana de ${plWeekLabel(PL.week)} por vendedor</h3></div><div class="table-wrap"><table class="pl-table"><thead><tr><th>Supervisão / vendedor</th><th>Programados</th><th>Antes da semana</th><th>Previsto</th><th>Atendidos</th><th>% atendido</th><th>Sem registro</th><th>Canc./reag.</th><th>Com pedido</th><th>% conversão</th><th>Valor pedidos</th><th>Marcou venda</th><th>Semana seguinte</th></tr></thead><tbody>${body}</tbody></table></div>
-  <p class="pl-note">% atendido conta só os clientes cuja data já passou. Conversão = atendimentos com pedido ligado na plataforma (mesmo cliente e vendedor no mês); a ligação de alguns pedidos pode chegar depois. "Marcou venda" é o que o vendedor informou no resultado. Programações recusadas e de treinamento não entram. Dados de ${fmtDate(d.atualizado_em)} às ${new Date(d.atualizado_em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}.</p></div>
- </div>`;
+ const missing=[...people.values()].filter(p=>!(nextQty(p.cod_rca)>0)).sort((a,b)=>a.rca_nome.localeCompare(b.rca_nome,'pt-BR'));
+  const chips=weeks.map(w=>`<button type="button" class="pl-chip ${w===PL.week?'on':''}" data-week="${w}">${w===cur?'Esta semana':w===plAddDays(cur,-7)?'Semana passada':plWeekLabel(w)}</button>`).join('');
+ const seg=`<div class="pl-seg"><button type="button" data-view="geral" class="${PL.view!=='rca'?'on':''}">Visão geral</button><button type="button" data-view="rca" class="${PL.view==='rca'?'on':''}">Vendedor a vendedor</button></div>`;
+ const bar=`<div class="pl-bar">${seg}<label>Supervisão <select id="plSup"><option value="Todos">Todas</option>${sups.map(s=>`<option ${s===PL.supervisor?'selected':''}>${esc(s)}</option>`).join('')}</select></label><button type="button" class="pl-chip" id="plReload">↻ Atualizar</button></div><div class="pl-bar pl-weeks">${chips}</div>`;
+ const updated=`Dados de ${fmtDate(d.atualizado_em)} às ${new Date(d.atualizado_em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}.`;
+ const note=`<p class="pl-note">% atendido conta só os clientes cuja data já passou. "Viraram pedido" = atendimentos com pedido ligado na plataforma (mesmo cliente e vendedor no mês); a ligação de alguns pedidos pode chegar depois. "Marcou venda" é o que o vendedor informou no resultado. Programações recusadas e de treinamento não entram. ${updated}</p>`;
+ const pctBar=(label,v,good,warn)=>{const w=v===null?0:Math.min(v,100);return `<div class="pl-prog"><div><span>${label}</span><b class="${plRateCls(v,good,warn)}">${pct(v)}</b></div><i><em class="${plRateCls(v,good,warn)}" style="width:${w}%"></em></i></div>`;};
+ let html='',draw=()=>{};
+ if(PL.view==='rca'&&PL.rca){
+  // Detalhe de um vendedor
+  const p=people.get(PL.rca),mine=scoped.filter(l=>String(l.cod_rca)===PL.rca),r=byRca.get(PL.rca)||plSum([]),series=plSeries(mine,weeks),q=nextQty(PL.rca);
+  const extra=`<div class="pl-kpi"><small>Semana seguinte</small><b class="${q>0?'pl-good':'pl-bad'}">${q>0?integer(q):'Não'}</b><span>${q>0?'clientes já programados':'ainda não programou'} para ${plWeekLabel(next)}</span></div>`;
+  html=`${bar}<div class="pl-head"><button type="button" class="pl-chip" id="plBack">← Todos os vendedores</button><div><h2>${esc(p.rca_nome)}</h2><span>${esc(p.supervisor)} · semana de ${plWeekLabel(PL.week)}</span></div></div>
+   ${plKpis(r,extra)}${r.programados?'':`<div class="panel pl-empty">Sem programação na semana de ${plWeekLabel(PL.week)}.</div>`}
+   ${plChartsHtml('plR',plAccStrip(series))}${note}`;
+  draw=()=>plDrawCharts('plR',r,series,weeks);
+ }else if(PL.view==='rca'){
+  // Cartões, um por vendedor, agrupados por supervisão
+  const groups=new Map();[...people.values()].forEach(p=>{if(!groups.has(p.supervisor))groups.set(p.supervisor,[]);groups.get(p.supervisor).push(p);});
+  const sparks=[];let body='';
+  [...groups.keys()].sort((a,b)=>a.localeCompare(b,'pt-BR')).forEach(sup=>{
+   const list=groups.get(sup).sort((a,b)=>a.rca_nome.localeCompare(b.rca_nome,'pt-BR')),ok=list.filter(p=>nextQty(p.cod_rca)>0).length;
+   body+=`<div class="pl-group"><h3>${esc(sup)}</h3><span>${ok} de ${list.length} já programaram a semana seguinte</span></div><div class="pl-cards">`;
+   list.forEach(p=>{
+    const r=byRca.get(p.cod_rca)||plSum([]),q=nextQty(p.cod_rca),id='plSp'+String(p.cod_rca).replace(/\W/g,'');
+    sparks.push({id,series:plSeries(scoped.filter(l=>String(l.cod_rca)===p.cod_rca),weeks)});
+    body+=`<div class="pl-card" data-rca="${esc(p.cod_rca)}" role="button" tabindex="0">
+     <div class="pl-card-top"><b>${esc(p.rca_nome)}</b>${q>0?`<span class="pl-tag ok">Próx. semana: ${integer(q)}</span>`:'<span class="pl-tag no">Não programou</span>'}</div>
+     <div class="pl-nums"><div><small>Programados</small><b>${integer(r.programados)}</b></div><div><small>Atendidos</small><b>${integer(r.realizados)}</b></div><div><small>Pedidos</small><b>${integer(r.com_pedido)}</b></div><div><small>Valor</small><b>${money(r.valor_pedidos,true)}</b></div></div>
+     ${pctBar('Atendido',plRate(r.realizados,r.realizados+r.pendentes),85,70)}${pctBar('Virou pedido',plRate(r.com_pedido,r.realizados),30,15)}
+     <div class="pl-spark"><canvas id="${id}"></canvas></div><div class="pl-spark-note">Últimas 8 semanas · clique para ver detalhes</div></div>`;
+   });
+   body+='</div>';
+  });
+  const rank=[...people.values()].map(p=>({p,r:byRca.get(p.cod_rca)||plSum([])})).filter(x=>x.r.programados>0).sort((a,b)=>b.r.programados-a.r.programados);
+  html=`${bar}${missing.length?`<div class="panel"><div class="panel-title-row"><h3>Ainda não programaram a semana de ${plWeekLabel(next)}</h3></div><div class="pl-missing">${missing.map(p=>`<span>${esc(p.rca_nome)}</span>`).join('')}</div></div>`:''}
+   ${plPanel(`Comparativo da semana de ${plWeekLabel(PL.week)}`,`<div class="pl-box" style="height:${Math.max(rank.length*30+70,160)}px"><canvas id="plRank"></canvas></div>`,'O que aconteceu com os clientes de cada vendedor. Clique numa barra para abrir o vendedor.')}
+   ${body||'<div class="panel">Nenhum vendedor com programação no período.</div>'}${note}`;
+  draw=()=>{
+   plChart('plRank',{type:'bar',data:{labels:rank.map(x=>x.p.rca_nome),datasets:[
+     {label:'Viraram pedido',data:rank.map(x=>x.r.com_pedido),backgroundColor:PL_C.green},
+     {label:'Atendidos sem pedido',data:rank.map(x=>Math.max(x.r.realizados-x.r.com_pedido,0)),backgroundColor:PL_C.navy},
+     {label:'Sem registro',data:rank.map(x=>x.r.pendentes),backgroundColor:PL_C.yellow},
+     {label:'Ainda vão acontecer',data:rank.map(x=>x.r.futuros),backgroundColor:PL_C.sky},
+     {label:'Cancelados e reagendados',data:rank.map(x=>x.r.cancelados+x.r.reagendados),backgroundColor:PL_C.red}]},
+    options:{indexAxis:'y',onClick:(e,els)=>{if(els.length){const code=rank[els[0].index].p.cod_rca;setTimeout(()=>{PL.rca=code;renderPlanning();},0);}},
+     interaction:{mode:'index',axis:'y',intersect:false},plugins:{legend:{display:true,position:'bottom',labels:{boxWidth:9,usePointStyle:true,font:{size:10}}},tooltip:PL_TIP},
+     scales:{x:{stacked:true,beginAtZero:true,grid:{color:'#EEF0F5'},border:{display:false},ticks:PL_TICK},y:{stacked:true,grid:{display:false},border:{display:false},ticks:{color:'#24354d',font:{size:11}}}}}});
+   sparks.forEach(s=>{const sel=weeks.indexOf(PL.week);plChart(s.id,{data:{labels:weeks.map(plShort),datasets:[
+     {type:'bar',label:'Programados',data:s.series.map(x=>x.programados),backgroundColor:weeks.map((w,i)=>i===sel?PL_C.blue:PL_C.sky),borderRadius:3,order:2},
+     {type:'line',label:'Viraram pedido',data:s.series.map(x=>x.com_pedido),borderColor:PL_C.green,backgroundColor:PL_C.green,pointRadius:2,tension:.3,order:1}]},
+    options:{animation:false,plugins:{legend:{display:false},tooltip:Object.assign({},PL_TIP,{mode:'index',intersect:false})},scales:{x:{display:false},y:{display:false,beginAtZero:true}}}});});
+  };
+ }else{
+  // Visão geral
+  const series=plSeries(scoped,weeks);
+  const extra=`<div class="pl-kpi"><small>Semana seguinte</small><b class="${missing.length?'pl-warn':'pl-good'}">${integer(people.size-missing.length)} de ${integer(people.size)}</b><span>vendedores já programaram · ${integer(tn.programados)} clientes</span></div>`;
+  let body='';
+  const groups=new Map();[...people.values()].forEach(p=>{if(!groups.has(p.supervisor))groups.set(p.supervisor,[]);groups.get(p.supervisor).push(p);});
+  const row=(name,r,n,cls='')=>{const vis=plRate(r.realizados,r.realizados+r.pendentes),cv=plRate(r.com_pedido,r.realizados);return `<tr class="${cls}"><td>${esc(name)}</td><td>${integer(r.programados)}</td><td>${integer(r.programados_antes_da_semana)}</td><td>${money(r.previsto,true)}</td><td>${integer(r.realizados)}</td><td class="${cls?'':plRateCls(vis,85,70)}">${pct(vis)}</td><td>${integer(r.pendentes)}</td><td>${integer(r.cancelados+r.reagendados)}</td><td>${integer(r.com_pedido)}</td><td class="${cls?'':plRateCls(cv,30,15)}">${pct(cv)}</td><td>${money(r.valor_pedidos,true)}</td><td>${integer(r.declarou_venda)}</td><td>${n}</td></tr>`;};
+  const nextCell=code=>{const q=nextQty(code);return q>0?`<span class="pl-tag ok">${integer(q)} clientes</span>`:'<span class="pl-tag no">Não programou</span>';};
+  [...groups.keys()].sort((a,b)=>a.localeCompare(b,'pt-BR')).forEach(sup=>{
+   const list=groups.get(sup).sort((a,b)=>a.rca_nome.localeCompare(b.rca_nome,'pt-BR'));
+   const rows=list.map(p=>byRca.get(p.cod_rca)).filter(Boolean),ok=list.filter(p=>nextQty(p.cod_rca)>0).length;
+   body+=row(sup,plSum(rows),`${ok} de ${list.length} programaram`,'pl-sup');
+   list.forEach(p=>{const r=byRca.get(p.cod_rca)||plSum([]);body+=row(p.rca_nome,r,nextCell(p.cod_rca));});
+  });
+  body+=row('Total',t,`${people.size-missing.length} de ${people.size} programaram`,'pl-total');
+  html=`${bar}${plKpis(t,extra)}
+   ${missing.length?`<div class="panel"><div class="panel-title-row"><h3>Ainda não programaram a semana de ${plWeekLabel(next)}</h3></div><div class="pl-missing">${missing.map(p=>`<span>${esc(p.rca_nome)}</span>`).join('')}</div></div>`:''}
+   ${plChartsHtml('plG',plAccStrip(series))}
+   <details class="panel pl-details"><summary>Ver a tabela completa da semana de ${plWeekLabel(PL.week)}</summary><div class="table-wrap"><table class="pl-table"><thead><tr><th>Supervisão / vendedor</th><th>Programados</th><th>Antes da semana</th><th>Previsto</th><th>Atendidos</th><th>% atendido</th><th>Sem registro</th><th>Canc./reag.</th><th>Com pedido</th><th>% conversão</th><th>Valor pedidos</th><th>Marcou venda</th><th>Semana seguinte</th></tr></thead><tbody>${body}</tbody></table></div></details>${note}`;
+  draw=()=>plDrawCharts('plG',t,series,weeks);
+ }
+ c.innerHTML=`<div class="pl">${html}</div>`;
+ draw();
  $$('[data-week]',c).forEach(b=>b.onclick=()=>{PL.week=b.dataset.week;renderPlanning();});
- $('#plSup',c).onchange=e=>{PL.supervisor=e.target.value;renderPlanning();};
+ $$('[data-view]',c).forEach(b=>b.onclick=()=>{PL.view=b.dataset.view;PL.rca='';renderPlanning();});
+ $$('[data-rca]',c).forEach(b=>{const open=()=>{PL.rca=b.dataset.rca;renderPlanning();};b.onclick=open;b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}};});
+ const back=$('#plBack',c);if(back)back.onclick=()=>{PL.rca='';renderPlanning();};
+ $('#plSup',c).onchange=e=>{PL.supervisor=e.target.value;PL.rca='';renderPlanning();};
  $('#plReload',c).onclick=()=>renderPlanning(true);
 }
