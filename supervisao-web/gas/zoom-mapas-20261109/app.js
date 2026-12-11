@@ -254,7 +254,7 @@ function bindShell(){
       queryPage();
     });
   });
-  ['filterYear','filterMonth'].forEach(id=>{
+  ['filterYear'].forEach(id=>{
     $('#'+id).addEventListener('change',()=>{
       syncFiltersFromUi();
       state.selectedCity='Todos';
@@ -266,7 +266,7 @@ function bindShell(){
   });
   $('#clearFilters').addEventListener('click',()=>{
     const latest=latestYearMonth(state.dimensions?.latest);
-    state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.year),month:String(latest.month),supervisor:[],rca:[],department:[],supplier:[]};
+    state.filters={uf:[],region:'Todos',city:'Todos',year:String(latest.year),month:String(latest.month),months:[],supervisor:[],rca:[],department:[],supplier:[]};
     state.selectedOrderStatus='';state.selectedOrderClient='';state.selectedOrderKey='';state.orderClientQuery='';
     syncUiFromFilters(); queryPage();
   });
@@ -417,7 +417,7 @@ function prefetchPages(){
     state.worker.postMessage({type:'prefetch',productsMonth:current});
     mtEnsureContext().catch(()=>{});
     cdEnsureContext().catch(()=>{});
-    if(typeof teamsFilters==='function'&&/^20\d{2}$/.test(String(state.filters.year))&&/^([1-9]|1[0-2])$/.test(String(state.filters.month))&&!(TEAMS.payload&&TEAMS.key===teamsKey())){
+    if(typeof teamsFilters==='function'&&teamsPeriodReady()&&!(TEAMS.payload&&TEAMS.key===teamsKey())){
       const key=teamsKey();api('/api/teamsView',{body:JSON.stringify({filters:teamsFilters()})}).then(p=>projAdjustTeams(p,teamsFilters())).then(p=>{if(!TEAMS.payload||TEAMS.key!==key){TEAMS.payload=p;TEAMS.key=key;TEAMS.loadedAt=Date.now();}}).catch(()=>{});
     }
   }catch(err){console.warn('Pré-carregamento indisponível:',err?.message||err);}
@@ -507,7 +507,7 @@ function fillMultiSelect(el,options,selected,onChange){
   });
   $$('input[type="checkbox"][data-value]',el).forEach(ch=>ch.addEventListener('change',()=>{
     const selectedValues=selectedMulti(el.id);
-    $('.multi-select-text',el).textContent=selectedValues.length?multiSummary(selectedValues,options):emptyLabel;
+    $('.multi-select-text',el).textContent=selectedValues.length?(el.id==='filterMonth'&&selectedValues.length<=4?options.filter(o=>selectedValues.includes(String(o.value))).map(o=>o.label).join(', '):multiSummary(selectedValues,options)):emptyLabel;
     onChange?.();
   }));
 }
@@ -534,11 +534,23 @@ function setupFilters(){
   state.filters.uf=normalizeMulti(state.filters.uf);state.filters.region=state.filters.region||'Todos';state.filters.city=state.filters.city||'Todos';
   updateGeoFilterUi();
   fillSelect($('#filterYear'),['Todos',...(d.years||[]).map(String)],state.filters.year,x=>x==='Todos'?'Todos':x);
-  fillSelect($('#filterMonth'),['Todos',...Array.from({length:12},(_,i)=>String(i+1))],state.filters.month,x=>x==='Todos'?'Todos':['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][Number(x)-1]);
+  state.filters.months=[];
+  fillMonthFilter();
   fillMultiSelect($('#filterSupervisor'),(d.supervisors||[]).map(x=>({value:String(x),label:String(x)})),state.filters.supervisor,()=>handleMultiChange('filterSupervisor'));
   fillMultiSelect($('#filterDepartment'),(d.departments||[]).map(x=>({value:String(x),label:String(x)})),state.filters.department,()=>handleMultiChange('filterDepartment'));
   refreshRcaOptions();
   syncUiFromFilters();
+}
+// Mês do filtro: dá para marcar um, vários ou nenhum (nenhum = todos os meses).
+// Um mês: filters.month='3' (como sempre). Vários: filters.month='Todos' e filters.months=['1','2','3'].
+const FILTER_MONTH_SHORT=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+function filterMonthsPicked(f=state.filters){const l=normalizeMulti(f?.months).map(Number).filter(n=>n>=1&&n<=12);if(l.length>1)return [...new Set(l)].sort((a,b)=>a-b);return f?.month&&f.month!=='Todos'?[Number(f.month)]:[];}
+function filterMonthsLabel(f=state.filters){const l=filterMonthsPicked(f);if(!l.length)return 'Todos os meses';if(l.length>4)return l.length+' meses';return l.map(m=>FILTER_MONTH_SHORT[m-1]).join(', ');}
+function filterSeveralMonths(f=state.filters){return filterMonthsPicked(f).length>1;}
+function fillMonthFilter(){
+  const el=$('#filterMonth');if(!el)return;
+  fillMultiSelect(el,FILTER_MONTH_SHORT.map((x,i)=>({value:String(i+1),label:x})),filterMonthsPicked().map(String),()=>handleMultiChange('filterMonth'));
+  const text=$('.multi-select-text',el);if(text&&filterSeveralMonths())text.textContent=filterMonthsLabel();
 }
 function fillSelect(el,values,selected,labeller=x=>x){
   el.innerHTML=values.map(v=>`<option value="${esc(v)}" ${String(v)===String(selected)?'selected':''}>${esc(labeller(v))}</option>`).join('');
@@ -584,7 +596,7 @@ function syncFiltersFromUi(){
     region:$('#filterRegion').value,
     city:$('#filterCity').value,
     year:$('#filterYear').value,
-    month:$('#filterMonth').value,
+    ...(()=>{const l=selectedMulti('filterMonth').map(Number).filter(n=>n>=1&&n<=12).sort((a,b)=>a-b).map(String);return {month:l.length===1?l[0]:'Todos',months:l.length>1?l:[]};})(),
     supervisor:selectedMulti('filterSupervisor'),
     rca:selectedMulti('filterRca'),
     department:selectedMulti('filterDepartment'),
@@ -595,7 +607,7 @@ function syncFiltersFromUi(){
 function syncUiFromFilters(){
   updateGeoFilterUi();
   $('#filterYear').value=state.filters.year;
-  $('#filterMonth').value=state.filters.month;
+  fillMonthFilter();
   const d=state.dimensions||{};
   fillMultiSelect($('#filterSupervisor'),(d.supervisors||[]).map(x=>({value:String(x),label:String(x)})),state.filters.supervisor,()=>handleMultiChange('filterSupervisor'));
   fillMultiSelect($('#filterDepartment'),(d.departments||[]).map(x=>({value:String(x),label:String(x)})),state.filters.department,()=>handleMultiChange('filterDepartment'));
@@ -648,7 +660,7 @@ function updateHeader(){
   if(state.page==='history'){$('#pageTitle').textContent='Histórico comercial';$('#pageSubtitle').textContent='Evolução e comparação de indicadores';$('#periodChip').textContent='Desde jun/2017';return;}
   const [title,sub]=PAGE_META[state.page]||PAGE_META.overview;
   $('#pageTitle').textContent=title;$('#pageSubtitle').textContent=sub;
-  const m=state.filters.month==='Todos'?'Todos os meses':['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][Number(state.filters.month)-1];
+  const m=filterMonthsLabel();
   $('#periodChip').textContent=`${m} • ${state.filters.year}`;
 }
 function destroyCharts(){
@@ -771,10 +783,10 @@ function teamsRanking(rows,indicator,opts={}){
 
 async function queryTeams(requestId){
   const current=()=>state.page==='teams'&&state.requestId===requestId&&(!state.module||state.module==='commercial');
-  if(!/^20\d{2}$/.test(String(state.filters.year))||!/^([1-9]|1[0-2])$/.test(String(state.filters.month))){
+  if(!teamsPeriodReady()){
     setStatus('',false);
     $('#content').className='teams-view';
-    $('#content').innerHTML=teamsTabs(TEAMS.payload)+'<section class="panel teams-empty"><h2>Escolha um mês para comparar as equipes</h2><p>Selecione o ano e o mês nos filtros acima. A projeção considera os dias úteis do mês escolhido.</p></section>';
+    $('#content').innerHTML=teamsTabs(TEAMS.payload)+'<section class="panel teams-empty"><h2>Escolha um mês para comparar as equipes</h2><p>Selecione o ano e um ou mais meses nos filtros acima. A projeção considera os dias úteis do mês escolhido (com vários meses, aparecem só os totais).</p></section>';
     bindTeamsTabs();return;
   }
   const key=teamsKey();
@@ -873,7 +885,7 @@ function tvDetail(row,model){
 }
 function tvImageName(){
   const slug=v=>normalize(v).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-  return 'rebanho-equipes-'+slug(TEAM_INDICATORS[TEAMS.indicator]?.label||'Departamentos')+'-'+slug(tvGroupLabel(TEAMS.group))+'-'+state.filters.year+'-'+String(state.filters.month).padStart(2,'0')+'.png';
+  return 'rebanho-equipes-'+slug(TEAM_INDICATORS[TEAMS.indicator]?.label||'Departamentos')+'-'+slug(tvGroupLabel(TEAMS.group))+'-'+state.filters.year+'-'+(filterSeveralMonths()?filterMonthsPicked().map(m=>String(m).padStart(2,'0')).join('-'):String(state.filters.month).padStart(2,'0'))+'.png';
 }
 
 function renderTeams(payload){
@@ -890,8 +902,8 @@ function renderTeams(payload){
   const actual=withGoal.reduce((s,r)=>s+(r.revenue||0),0),projected=withGoal.reduce((s,r)=>s+(r.projected||0),0);
   const attainment=goal?actual/goal*100:null,projection=goal&&cal.factor!=null?projected/goal*100:null;
   const indicatorGoals=ranked.filter(r=>r.goals?.[indicator]>0).length;
-  const [y,m]=String(cal.month||'').split('-'),monthLabel=m?MONTH_NAMES[Number(m)-1]+' '+y:'';
-  const days=cal.closed?'mês encerrado':cal.future?'mês futuro':integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês';
+  const monthLabel=tvMonthLabel(cal);
+  const days=tvDaysText(cal);
   const tones={green:0,yellow:0,red:0,muted:0};ranked.forEach(r=>{tones[r.tone in tones?r.tone:'muted']++;});
   const sm=tvSupplierMode(indicator),smName=sm?tvSupplierName():'',smTop=sm?eligible.slice(0,3).reduce((t,r)=>t+(r.share||0),0):null;
   const toneText=sm?{green:'faixa de cima',yellow:'faixa do meio',red:'faixa de baixo',muted:'sem venda de '+smName}:revenue?{green:'projeção ≥ 100%',yellow:'de 90% a 99,9%',red:'abaixo de 90%',muted:'sem meta'}
@@ -962,15 +974,15 @@ function renderTeamsDepartments(payload){
   const label=$('#activeMenuLabel');if(label)label.textContent='Visão equipes';
   const mt=$('#ovMarginToggle');if(mt)mt.hidden=true;
   const cal=payload.calendar||{},cut=$('#ovCutoff b');if(cut)cut.textContent=ovDate(cal.cutoff||cal.lastBilled||'');
-  const [y,m]=String(cal.month||'').split('-'),monthLabel=m?MONTH_NAMES[Number(m)-1]+' '+y:'';
-  const days=cal.closed?'mês encerrado':cal.future?'mês futuro':integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês';
+  const monthLabel=tvMonthLabel(cal);
+  const days=tvDaysText(cal);
   const scopeParts=['Supervisão: '+tvSupervisorSummary(payload.supervisorOptions||[])];
   for(const [key,name] of [['rca','RCA'],['department','Departamento'],['supplier','Fornecedor'],['uf','UF'],['region','Região'],['city','Cidade']]){const v=normalizeMulti(state.filters[key]);if(v.length)scopeParts.push(name+': '+v.join(', '));}
   const model=tvDepsModel(payload),{cols,lines,total,outCols}=model;
   const withGoal=lines.filter(l=>l.goal>0).length;
   const read=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(payload.updatedAt));
   const supplier=normalizeMulti(state.filters.supplier).length>0;
-  const notes=['Cada célula: faturado no mês, meta do RCA no departamento e % da meta já faturado. A cor segue o ritmo: projeção pelos dias úteis ≥ 100% verde, de 90% a 99,9% amarelo, abaixo de 90% vermelho.',
+  const notes=['Cada célula: faturado no período, meta do RCA no departamento e % da meta já faturado. A cor segue o ritmo: projeção pelos dias úteis ≥ 100% verde, de 90% a 99,9% amarelo, abaixo de 90% vermelho'+(payload.calendar?.multi?'. Com vários meses, a projeção leva os dias úteis de todos os meses juntos.':'.'),
     supplier?'Com fornecedor escolhido não existe meta, por isso aparece só o faturado.':'',
     outCols.length?outCols.join(', ')+' fica fora por padrão; escolha no filtro Departamento para ver.':'',
     'Somente RCAs ativos'+(TV_FORA_DA_PAGINA.length?'; '+TV_FORA_DA_PAGINA.join(', ')+' fora da página':'')+'. O total de cada RCA soma só os departamentos da tabela.'].filter(Boolean).join(' ');
@@ -1066,6 +1078,10 @@ function ovPreviousDay(){
   return d.toISOString().slice(0,10);
 }
 function ovMonthReady(){return /^20\d{2}$/.test(String(state.filters.year))&&/^([1-9]|1[0-2])$/.test(String(state.filters.month));}
+// Visão equipes e "RCAs no ritmo": um mês ou vários meses do mesmo ano.
+function teamsPeriodReady(){return /^20\d{2}$/.test(String(state.filters.year))&&(/^([1-9]|1[0-2])$/.test(String(state.filters.month))||filterSeveralMonths());}
+function tvMonthLabel(cal){if(cal?.multi&&Array.isArray(cal.months)&&cal.months.length){const y=cal.months[0].slice(0,4);return cal.months.map(k=>FILTER_MONTH_SHORT[Number(k.slice(5,7))-1]).join(', ')+' '+y;}const [y,m]=String(cal?.month||'').split('-');return m?MONTH_NAMES[Number(m)-1]+' '+y:'';}
+function tvDaysText(cal){if(cal?.multi)return cal.closed?'meses encerrados':cal.future?'meses futuros':integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do período';return cal?.closed?'mês encerrado':cal?.future?'mês futuro':integer(cal?.remainingToday??cal?.remaining)+' dias úteis até o fim do mês';}
 
 // Ferramentas do topo (só aparecem na Visão Geral): data de corte, margem e imagem.
 function ovEnsureTopTools(){
@@ -1144,7 +1160,7 @@ function renderOverview(p){
       <div><p class="ov-s">Clientes no dia</p><p class="ov-v ov-v-md">${integer(daily.clients)}</p><p class="ov-s">com venda ou pedido em aberto</p></div>
     </div>
   </section>
-  <section class="ov-card ov-rcas" id="ovRcas"><p class="ov-k">RCAs no ritmo da meta</p><p class="ov-s">${ovMonthReady()?'Somando os indicadores das equipes…':'Escolha um ano e um mês nos filtros para ver RCAs, equipes e supervisões.'}</p></section>
+  <section class="ov-card ov-rcas" id="ovRcas"><p class="ov-k">RCAs no ritmo da meta</p><p class="ov-s">${teamsPeriodReady()?'Somando os indicadores das equipes…':'Escolha um ano e um ou mais meses nos filtros para ver RCAs, equipes e supervisões.'}</p></section>
   <div class="ov-row">
     <section class="ov-card ov-chart"><div class="ov-head"><p class="ov-k">Ritmo de faturamento · ${esc(yy&&yy!=='Todos'?yy:'')} × ${esc(yy&&yy!=='Todos'?String(Number(yy)-1):'ano anterior')}</p><p class="ov-s ov-legend-txt"><b class="l-cur">━ ${esc(yy&&yy!=='Todos'?yy:'atual')}</b> · <b class="l-prev">┅ ${esc(yy&&yy!=='Todos'?String(Number(yy)-1):'anterior')}</b> · ${PROJ.open?'<b class="l-open">┄ + em aberto (95%)</b> · ':''}<b class="l-proj">┄ projeção</b></p></div><div class="ov-chart-wrap"><canvas id="overviewMonthly"></canvas></div></section>
     <section class="ov-card ov-attention"><p class="ov-k">Pontos de atenção</p>${insights.length?insights.slice(0,3).map(i=>`<div class="ov-att ${esc(i.level||'attention')}"><p class="ov-s ov-att-title">${esc(i.title)}</p><p class="ov-v ov-v-md">${i.kind==='money'?money(i.value,true):pct(i.value)}</p><p class="ov-s">${esc(i.text||'')}</p></div>`).join(''):'<div class="ov-att opportunity"><p class="ov-s ov-att-title">Recorte estável</p><p class="ov-s">Nenhum alerta forte identificado.</p></div>'}</section>
@@ -1166,7 +1182,7 @@ function ovDrawChart(p,calendar){
   const sets=[{label:String(year),data:monthly.map(x=>x.revenue),borderColor:'#14275c',backgroundColor:'rgba(20,39,92,.06)',fill:true,cubicInterpolationMode:'monotone',tension:.4,pointRadius:0,pointHoverRadius:5,borderWidth:3}];
   if(prev.size)sets.push({label:String(Number(year)-1||'Ano anterior'),data:monthly.map(x=>prev.get(x.month)??null),borderColor:'#8a94a8',backgroundColor:'transparent',borderDash:[6,5],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:0,pointHoverRadius:4,borderWidth:2.5});
   // Projeção do mês em andamento: mesmo ritmo por dias úteis da faixa azul.
-  if(calendar&&calendar.factor&&calendar.factor>1){
+  if(calendar&&!calendar.multi&&calendar.factor&&calendar.factor>1){
     const m=Number(String(calendar.month||'').slice(5,7)),i=monthly.findIndex(x=>x.month===m);
     if(i>0&&calendar.projOpen){const withOpen=monthly[i].revenue+(Number(p.openAll)||0);sets.push({label:'Faturado + 95% em aberto',data:monthly.map((x,j)=>j===i?withOpen:j===i-1?x.revenue:null),borderColor:'#7f9bd0',backgroundColor:'#7f9bd0',borderDash:[6,4],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
     if(i>0){const projected=calendar.projOpen?projOpenPace(monthly[i].revenue,p.openAll,calendar):monthly[i].revenue*calendar.factor;sets.push({label:'Projeção',data:monthly.map((x,j)=>j===i?projected:j===i-1?x.revenue:null),borderColor:'#4a72d1',backgroundColor:'#4a72d1',borderDash:[2,6],fill:false,cubicInterpolationMode:'monotone',tension:.4,pointRadius:ctx=>ctx.dataIndex===i?5:0,borderWidth:3,spanGaps:false});}
@@ -1187,7 +1203,7 @@ function ovGroupStats(rows,calendar){
 function ovTones(t){return `<span class="ov-tones" title="no ritmo · perto · abaixo · sem meta"><b class="g">${integer(t.green)}</b> · <b class="y">${integer(t.yellow)}</b> · <b class="r">${integer(t.red)}</b> · <b class="m">${integer(t.muted)}</b></span>`;}
 
 async function ovLoadTeams(){
-  if(!ovMonthReady()){ovApplyTeams(null);return;}
+  if(!teamsPeriodReady()){ovApplyTeams(null);return;}
   const requestId=state.requestId,key=companyKey();
   try{
     let payload=COMPANY.payload&&COMPANY.key===key+'|'+PROJ.open&&Date.now()-COMPANY.loadedAt<180000?COMPANY.payload:null;
@@ -1207,7 +1223,7 @@ function ovApplyTeams(payload){
   // Projeção e ritmo: os mesmos dias úteis (com feriados) da Visão equipes.
   let projection=null;
   if(cal&&meta){projection=cal.closed?attainment:cal.projOpen?projOpenPace(revenue,p.openAll,cal)/meta*100:cal.factor!=null?revenue*cal.factor/meta*100:null;}
-  setText('#ovProj',cal?.future?'—':pct(projection));setText('#ovProjSub',cal?.closed?'mês encerrado':cal?.future?'mês futuro':projLabel());
+  setText('#ovProj',cal?.future?'—':pct(projection));setText('#ovProjSub',cal?.closed?(cal.multi?'meses encerrados':'mês encerrado'):cal?.future?'mês futuro':projLabel());
   if(cal&&!cal.closed&&!cal.future&&cal.elapsed>0&&cal.remaining>0&&attainment!=null){
     setText('#ovPace',pct(attainment/cal.elapsed).replace('%','%/dia'));
     setText('#ovPaceSub',attainment>=100?'meta já batida':'precisa de '+pct((100-attainment)/cal.remaining).replace('%','%/dia'));
@@ -1215,8 +1231,8 @@ function ovApplyTeams(payload){
   const openOn=!!(cal&&cal.projOpen&&meta),withOpen=openOn?(revenue+(Number(p.openAll)||0))/meta*100:null;
   const bar=$('#ovHeroBar');if(bar)bar.innerHTML=ovBar(attainment,projection,'is-hero',withOpen);
   {const lo=$('#ovLegendOpen');if(lo)lo.hidden=!openOn;const lp=$('#ovLegendProj');if(lp)lp.textContent=openOn?'Projeção pelo ritmo':'Projeção';}
-  setText('#ovDays',cal&&!cal.closed&&!cal.future?integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês':cal?.closed?'mês encerrado':'');
-  {const d=cal&&!cal.closed&&!cal.future?integer(cal.remainingToday??cal.remaining)+' dias úteis até o fim do mês':cal?.closed?'mês encerrado':'';setText('#ovDaysHero',d?' · '+d:'');}
+  setText('#ovDays',cal&&!cal.future?tvDaysText(cal):'');
+  {const d=cal&&!cal.future?tvDaysText(cal):'';setText('#ovDaysHero',d?' · '+d:'');}
   if(cal)ovDrawChart(p,cal);
   const canMargin=payload?.canMargin===true,showMargin=canMargin&&COMPANY.showMargin;
   const toggle=$('#ovMarginToggle');if(toggle){toggle.hidden=!canMargin;const box=$('#companyShowMargin');if(box)box.checked=COMPANY.showMargin;}
@@ -1488,7 +1504,7 @@ function renderProdutos(p){
   const dep=`<details class="tv-sup" id="mpDepartments"><summary>Departamentos: ${esc(dSummary)} <span aria-hidden="true">▾</span></summary><div class="tv-sup-menu"><fieldset><legend class="sr-only">Departamentos</legend>${dOpts.map(o=>`<label><input type="checkbox" data-mp-department="${esc(o)}" ${dChecked(o)?'checked':''}><span>${esc(o)}</span></label>`).join('')}</fieldset><div class="tv-sup-actions"><button type="button" id="mpDepAll">Marcar todos</button><button type="button" id="mpDepClear">Limpar</button><span id="mpDepNote" aria-live="polite"></span><button type="button" class="primary" id="mpDepApply">Aplicar</button></div></div></details>`;
   const period=mpMonth(ex.month)+(ex.running?' até dia '+ex.cutDay:'');
   const cmp=ex.running?'até o mesmo dia':'mês inteiro';
-  $('#content').innerHTML=`<div class="tv-toolbar mp-toolbar">${sup}${dep}<span class="ov-s mp-period">${esc(period)}${ex.fallback?' · “Todos os meses” não se aplica aqui: mostrando o mês mais recente':''}</span>${canMargin?`<button type="button" class="btn mp-top-xlsx" id="mpTopXlsx" ${ex.serverPending||ex.serverError?'disabled':''} title="Margem por departamento, do maior para o menor">${ex.serverPending?'Carregando margem…':'Baixar Excel de margem'}</button>`:''}</div>
+  $('#content').innerHTML=`<div class="tv-toolbar mp-toolbar">${sup}${dep}<span class="ov-s mp-period">${esc(period)}${ex.fallback?' · “Todos os meses” não se aplica aqui: mostrando o mês mais recente':filterSeveralMonths()?' · com vários meses marcados, esta tela mostra o último deles':''}</span>${canMargin?`<button type="button" class="btn mp-top-xlsx" id="mpTopXlsx" ${ex.serverPending||ex.serverError?'disabled':''} title="Margem por departamento, do maior para o menor">${ex.serverPending?'Carregando margem…':'Baixar Excel de margem'}</button>`:''}</div>
   ${ex.serverPending?'<p class="ov-s mt-loading">Carregando margem, desconto, quantidade e fornecedor do Apps Script… aparecem aqui assim que chegarem.</p>':''}${ex.serverError?`<p class="mp-warn">Margem, desconto, quantidade e fornecedor não carregaram agora (${esc(ex.serverError)}). Os demais números estão corretos; tente “Atualizar bases” ou recarregue a página.</p>`:''}
   <section class="ov-hero mp-hero" aria-label="Mix e Produtos">
     <div class="mp-hero-grid">
@@ -2111,7 +2127,7 @@ const MT_IND=[
 function mtMonthKey(){
   const now=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7);
   const y=/^20\d{2}$/.test(String(state.filters.year))?Number(state.filters.year):Number(now.slice(0,4));
-  const m=/^([1-9]|1[0-2])$/.test(String(state.filters.month))?Number(state.filters.month):(y===Number(now.slice(0,4))?Number(now.slice(5,7)):12);
+  const m=/^([1-9]|1[0-2])$/.test(String(state.filters.month))?Number(state.filters.month):filterSeveralMonths()?Math.max(...filterMonthsPicked()):(y===Number(now.slice(0,4))?Number(now.slice(5,7)):12);
   return {selected:y+'-'+String(m).padStart(2,'0'),current:now};
 }
 function mtFilters(){
@@ -2171,7 +2187,7 @@ function renderMetas(p){
     return `<div class="mt-hb ${k==='revenue'?'is-main':''}"><p class="ov-k">${esc(l)}</p><p class="${k==='revenue'?'mt-hv-lg':'ov-hv'}">${v==null?'—':fmt(v)}</p>${goal!=null?`<p class="ov-hs">meta ${fmt(goal)} · <b class="mt-att ${mtTone(proj??att)}">${pct(att)}</b>${wo!=null?' · com aberto '+pct(wo):''}${proj!=null?' · projeção '+pct(proj):''}</p>`:`<p class="ov-hs mt-nogoal">sem meta</p>`}<p class="ov-hs">${esc(sub)}</p></div>`;
   };
   const acc=g.acc,period=mtPeriod(acc.months);
-  $('#content').innerHTML=`<div class="tv-toolbar mt-toolbar">${sup}${rcaSel}<span class="ov-s mt-period">${esc(mName)}${g.running?' até dia '+g.cutDay+' · '+esc(days):''}${g.fallback?' · “Todos os meses”: mostrando o mês mais recente':''}</span></div>
+  $('#content').innerHTML=`<div class="tv-toolbar mt-toolbar">${sup}${rcaSel}<span class="ov-s mt-period">${esc(mName)}${g.running?' até dia '+g.cutDay+' · '+esc(days):''}${g.fallback?' · “Todos os meses”: mostrando o mês mais recente':filterSeveralMonths()?' · com vários meses marcados, esta tela mostra o último deles':''}</span></div>
   ${MT.error?`<p class="mp-warn">${esc(MT.error)}</p>`:''}${MT.pending?'<p class="ov-s mt-loading">Carregando dias úteis, metas dos indicadores e margem do Apps Script… os números aparecem aqui assim que chegarem.</p>':''}
   <section class="ov-hero mt-hero" aria-label="Metas do mês">
     <div class="mt-hero-grid">${MT_IND.map(heroBlock).join('')}</div>
