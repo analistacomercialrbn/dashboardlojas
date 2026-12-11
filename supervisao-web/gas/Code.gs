@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/738ca14c49b7bdfc6b9c136f63668ebfeafd95df/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/c9e24f6c9b7f959e7201aa054f982293d3c4eb37/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -4169,7 +4169,10 @@ function centralCommercialPage_(user, payload) {
   let status='erro';
   try{
     const result=datasetPage_(payload.offset,payload.limit);
-    result.records=result.records.filter(row=>userAllowsRecord_(user,row));
+    // Conta as vendas que ficam fora do recorte, para a tela conferir o total sem acusar cache incompleto.
+    let hiddenSales=0;
+    result.records=result.records.filter(row=>{const ok=userAllowsRecord_(user,row);if(!ok&&(Array.isArray(row)?row[0]===0:String(row).indexOf('"type":"sale"')>=0))hiddenSales++;return ok;});
+    result.hiddenSales=hiddenSales;
     timing.mark('planilha');
     if(payload.compressed===true&&result.records.length){
       try{
