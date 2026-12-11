@@ -156,7 +156,7 @@ function startDashboardActivity() {
 const IDLE_LIMIT_MS=30*60*1000;let idleLast=Date.now(),idleTimer=null,idleLeaving=false;
 function idleTouch(){idleLast=Date.now();}
 function startIdleWatch(){idleLast=Date.now();if(idleTimer)return;['pointerdown','pointermove','keydown','wheel','touchstart','scroll'].forEach(ev=>window.addEventListener(ev,idleTouch,{passive:true,capture:true}));idleTimer=setInterval(idleCheck,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleCheck();});}
-async function idleCheck(){if(idleLeaving||!state.user||!sessionStorage.getItem('dashboardSession')||Date.now()-idleLast<IDLE_LIMIT_MS)return;idleLeaving=true;try{if(typeof BI!=='undefined'&&BI.dirty)await biSaveDraft();}catch{}try{await api('/api/logout');}catch{sessionStorage.removeItem('dashboardSession');}try{sessionStorage.setItem('dashboardIdleOut','1');}catch{}location.reload();}
+async function idleCheck(){if(idleLeaving||!state.user||!sessionStorage.getItem('dashboardSession')||Date.now()-idleLast<IDLE_LIMIT_MS)return;idleLeaving=true;try{if(typeof BI!=='undefined'&&BI.dirty)await biSaveDraft();}catch{}try{await api('/api/logout');}catch{sessionStorage.removeItem('dashboardSession');}try{sessionStorage.setItem('dashboardIdleOut','1');}catch{}leaveToLogin({idle:true});}
 async function enterApp(){
  startIdleWatch();
  startDashboardActivity();
@@ -165,6 +165,42 @@ async function enterApp(){
   LOG.page='overview';
   await openModule('logistics');
  }else showModules();
+}
+// Sair: dentro do Apps Script, recarregar a página deixa a tela em branco. Então a tela volta sozinha para a entrada,
+// limpando os dados do usuário anterior; quando o navegador deixa, também abre o endereço da Central do zero.
+let leavingNow=false;
+async function logoutAndLeave(){
+  if(leavingNow)return;leavingNow=true;
+  try{if(typeof BI!=='undefined'&&BI.dirty)await biSaveDraft();}catch{}
+  try{await Promise.race([api('/api/logout',{method:'POST'}),new Promise(r=>setTimeout(r,4000))]);}catch{}
+  try{sessionStorage.removeItem('dashboardSession');}catch{}
+  leaveToLogin();
+}
+function leaveToLogin({idle=false}={}){
+  leavingNow=false;idleLeaving=false;
+  try{sessionStorage.removeItem('dashboardSession');}catch{}
+  ++state.requestId;try{++LOG.epoch;}catch{}
+  try{destroyCharts();}catch{}
+  if(state.map){try{state.map.remove()}catch{}state.map=null;}
+  for(const w of [state.worker,state.backgroundWorker]){try{w?.terminate();}catch{}}
+  Object.assign(state,{worker:null,backgroundWorker:null,dimensions:null,loadingData:false,updatingInBackground:false,serverUpdatedAt:null,user:null,module:null,page:'overview',commercialPage:'overview',lastPayload:null,coverage:null,selectedCity:'Todos',filters:{uf:[],region:'Todos',city:'Todos',year:'Todos',month:'Todos',supervisor:[],rca:[],department:[]}});
+  if(state.updateCheckTimer){clearInterval(state.updateCheckTimer);state.updateCheckTimer=null;}
+  try{if(LOG.timer){clearInterval(LOG.timer);LOG.timer=null;}LOG.cache={};LOG.pending={};}catch{}
+  try{if(FEXP.timer){clearInterval(FEXP.timer);FEXP.timer=null;}FEXP.data=null;FEXP.pending=null;}catch{}
+  try{Object.assign(COMPANY,{payload:null,key:'',loadedAt:0,pending:null,pendingKey:''});Object.assign(TEAMS,{payload:null,key:'',loadedAt:0});OV.p=null;OV_EARLY.promise=null;}catch{}
+  try{MT.ctx.clear();MT.p=null;MT.loading=null;CD.context=null;CD.loading=null;PD_CONV.data=null;PD_CONV.loading=null;PL.data=null;}catch{}
+  try{Object.assign(BI,{published:null,draft:null,ready:null,editing:false,dirty:false});}catch{}
+  $('#biEditBar')?.remove();$('#biPanel')?.remove();
+  $('#moduleHub')?.classList.add('hidden');
+  const content=$('#content');if(content)content.innerHTML='';
+  document.body.dataset.module='';
+  try{if(idle)sessionStorage.setItem('dashboardIdleOut','1');}catch{}
+  setStatus('',false);
+  $('#loginForm')?.reset();
+  showLogin();
+  // Quando o navegador permite, reabre a Central do zero (fica igual a entrar de novo pelo link).
+  const url=typeof window.CENTRAL_APP_URL==='string'?window.CENTRAL_APP_URL:'';
+  if(!idle&&/^https:\/\/script\.google\.com\//.test(url)){try{window.top.location.href=url;}catch{}}
 }
 function renderUser(){
   $('#historyNav')?.classList.toggle('hidden',!['ADMIN','DIRETOR','GERENTE'].includes(state.user?.perfil));
@@ -278,7 +314,7 @@ function bindShell(){
     button.querySelector('span').textContent=opening?'−':'＋';
   });
   $('#refreshData').addEventListener('click',()=>state.module==='logistics'?logLoad(LOG.kind,true):initData(true));
-  $('#logoutBtn').addEventListener('click',async()=>{try{await api('/api/logout',{method:'POST'})}catch{} location.reload()});
+  $('#logoutBtn').addEventListener('click',()=>logoutAndLeave());
 }
 
 function setStatus(text,show=true){
@@ -355,7 +391,8 @@ function initData(force=false,{preserveFilters=false,background=false,preferFres
       renderBaseUpdate(m.updateInfo||{updatedAt:state.serverUpdatedAt});
       beginAutomaticUpdates();
       if(!background)setStatus('',false);
-      queryPage();
+      if(state.page==='overview'&&state.module==='commercial'&&teamsPeriodReady())ovCompanyPayload().catch(()=>{});
+      if(BI.ready&&!BI.published){if(!background)setStatus('Atualizando indicadores…',true);Promise.resolve(BI.ready).then(()=>{if(myWorker===state.worker)queryPage();});}else queryPage();
       if(m.fromLocal)setTimeout(checkAutomaticUpdate,0);
       setTimeout(prefetchPages,background?0:1500);
     }else if(m.type==='historyStudy'){
@@ -364,7 +401,13 @@ function initData(force=false,{preserveFilters=false,background=false,preferFres
       const done=PROJ.pending.get(m.requestId);if(done){PROJ.pending.delete(m.requestId);done({byRca:new Map(m.byRca||[]),total:Number(m.total)||0});}
     }else if(m.type==='result'){
       if((state.module&&state.module!=='commercial')||m.requestId!==state.requestId)return;
+      // Visão Geral: espera os indicadores das equipes (no máximo 25 s) para a tela aparecer inteira, sem "…".
+      if(m.page==='overview'&&!m.ovHeld&&teamsPeriodReady()){
+        Promise.race([ovCompanyPayload().catch(()=>null),new Promise(r=>setTimeout(r,25000))]).then(()=>handleMessage({data:{...m,ovHeld:true}}));
+        return;
+      }
       setStatus('',false);
+      if(m.page==='overview')destroyCharts();
       state.lastPayload=m.payload;
       try{renderPage(m.page,m.payload)}catch(error){
         console.error('Falha ao renderizar a tela do dashboard:',error);
@@ -647,7 +690,8 @@ function queryPage(){
   if(state.page==='planejamento'){++state.requestId;destroyCharts();setStatus('',false);renderPlanning();return;}
   if(state.page==='users'){++state.requestId;destroyCharts();$('#pageTitle').textContent='Configurações · Usuários';$('#pageSubtitle').textContent='Perfis, áreas e recortes de informação';setStatus('',false);renderUsers();return;}
   if(!state.worker||!state.dimensions||state.loadingData){$('#content').innerHTML='';if($('#dataStatus').classList.contains('hidden')||!$('#dataStatusText').textContent)setStatus('Carregando bases comerciais…',true);return;}
-  destroyCharts();
+  // Na Visão Geral, a tela anterior fica parada até a nova chegar inteira (os gráficos só saem na hora de trocar).
+  if(state.page!=='overview')destroyCharts();
   updateHeader();
   setStatus('Atualizando indicadores…',true);
   const requestId=++state.requestId;
@@ -1202,12 +1246,37 @@ function ovGroupStats(rows,calendar){
 }
 function ovTones(t){return `<span class="ov-tones" title="no ritmo · perto · abaixo · sem meta"><b class="g">${integer(t.green)}</b> · <b class="y">${integer(t.yellow)}</b> · <b class="r">${integer(t.red)}</b> · <b class="m">${integer(t.muted)}</b></span>`;}
 
+// Indicadores das equipes da Visão Geral (RCAs no ritmo, projeção e ritmo). Reaproveita o que já veio
+// e junta pedidos iguais, para a tela poder esperar por eles e aparecer inteira de uma vez.
+const OV_EARLY={sig:'',promise:null,at:0};
+function ovFilterSig(f){const o={};for(const k of Object.keys(f||{}).sort()){const v=f[k];if(v==null||v===''||(Array.isArray(v)&&!v.length)||(v==='Todos'&&k!=='year'&&k!=='month'))continue;o[k]=Array.isArray(v)?v.map(String).sort():String(v);}return JSON.stringify(o);}
+// Logo ao abrir, já pede ao servidor os indicadores do mês atual, enquanto as bases ainda chegam.
+function ovStartEarlyTeams(){
+  try{
+    if((state.commercialPage||state.page||'overview')!=='overview')return;
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+    const filters={...state.filters,year:String(Number(parts.year)),month:String(Number(parts.month)),months:[],teamGroup:'all'};
+    OV_EARLY.sig=ovFilterSig(filters);OV_EARLY.at=Date.now();
+    OV_EARLY.promise=api('/api/teamsView',{body:JSON.stringify({filters})});OV_EARLY.promise.catch(()=>{});
+  }catch{OV_EARLY.promise=null;}
+}
+function ovCompanyPayload(){
+  const key=companyKey()+'|'+PROJ.open;
+  if(COMPANY.payload&&COMPANY.key===key&&Date.now()-COMPANY.loadedAt<180000)return Promise.resolve(COMPANY.payload);
+  if(COMPANY.pending&&COMPANY.pendingKey===key)return COMPANY.pending;
+  const filters=companyFilters(),fresh=()=>api('/api/teamsView',{body:JSON.stringify({filters})});
+  const early=OV_EARLY.promise&&OV_EARLY.sig===ovFilterSig(filters)&&Date.now()-OV_EARLY.at<180000?OV_EARLY.promise:null;
+  OV_EARLY.promise=null;
+  const job=(early?early.catch(fresh):fresh()).then(raw=>projAdjustTeams(raw,filters)).then(payload=>{COMPANY.payload=payload;COMPANY.key=key;COMPANY.loadedAt=Date.now();return payload;});
+  COMPANY.pending=job;COMPANY.pendingKey=key;
+  job.then(()=>{},()=>{}).then(()=>{if(COMPANY.pending===job){COMPANY.pending=null;COMPANY.pendingKey='';}});
+  return job;
+}
 async function ovLoadTeams(){
   if(!teamsPeriodReady()){ovApplyTeams(null);return;}
-  const requestId=state.requestId,key=companyKey();
+  const requestId=state.requestId;
   try{
-    let payload=COMPANY.payload&&COMPANY.key===key+'|'+PROJ.open&&Date.now()-COMPANY.loadedAt<180000?COMPANY.payload:null;
-    if(!payload){payload=await projAdjustTeams(await api('/api/teamsView',{body:JSON.stringify({filters:companyFilters()})}),companyFilters());COMPANY.payload=payload;COMPANY.key=key+'|'+PROJ.open;COMPANY.loadedAt=Date.now();}
+    const payload=await ovCompanyPayload();
     if(state.page!=='overview'||state.requestId!==requestId||!$('#ovRcas'))return;
     ovApplyTeams(payload);
   }catch(error){
@@ -3649,13 +3718,13 @@ const LOG_PAGES={overview:['Visão geral','Panorama operacional de cargas e entr
 function areaAllowed(area){return ['ADMIN','DIRETOR'].includes(state.user?.perfil)||(state.user?.areas||(['GERENTE'].includes(state.user?.perfil)?['commercial','logistics']:['commercial'])).includes(area);}
 function logAllowed(){return areaAllowed('logistics');}
 function moduleIcon(path){return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;}
-function showModules(){state.module='hub';state.page='hub';sendDashboardActivity();++state.requestId;++LOG.epoch;destroyCharts();if(state.map){try{state.map.remove()}catch{}state.map=null;}$('#appView').classList.add('hidden');$('#loginView').classList.add('hidden');document.body.dataset.module='hub';let el=$('#moduleHub');if(!el){el=document.createElement('section');el.id='moduleHub';el.className='module-hub';document.body.append(el);}el.classList.remove('hidden');el.innerHTML=`<header class="hub-header"><img src="${esc($('.login-logo').src)}" alt="Rebanho"><div><span>${esc(state.user?.nome||state.user?.login||'')}</span><button class="btn ghost" id="hubLogout">Sair</button></div></header><main class="hub-main"><span class="history-eyebrow">REBANHO · INTELIGÊNCIA DE GESTÃO</span><h1>Qual operação vamos acompanhar?</h1><p>Escolha um painel para acessar os indicadores da sua área.</p><div class="module-cards"><button class="module-card commercial-module" id="openCommercial"><span class="module-card-icon">${moduleIcon(LOG_PAGES.overview[2])}</span><small>GESTÃO COMERCIAL</small><h2>Comercial</h2><p>Faturamento, metas, pedidos, clientes, produtos e cobertura territorial.</p><span class="module-card-link">Abrir Supervisão ${moduleIcon("M7 17L17 7M7 7h10v10")}</span></button><button class="module-card logistics-module" id="openLogistics"><span class="module-card-icon">${moduleIcon(LOG_PAGES.fleet[2])}</span><small>GESTÃO OPERACIONAL</small><h2>Logística</h2><p>Cargas, rotas, entregas, motoristas, ocorrências e desempenho.</p><span class="module-card-link">${logAllowed()?'Abrir Logística':'Acesso para perfis de gestão'} ${moduleIcon("M7 17L17 7M7 7h10v10")}</span></button></div></main>`;if(state.user?.transportOnly){$('#openLogistics h2').textContent='Transportadoras';$('#openLogistics small').textContent='ACOMPANHAMENTO DE TRANSPORTADORAS';$('#openLogistics p').textContent='Entregas, prazos, ocorrências e acompanhamento das notas.';}$('#openCommercial').hidden=!areaAllowed('commercial');$('#openLogistics').hidden=!logAllowed();if(state.user?.perfil==='ADMIN')$('.module-cards').insertAdjacentHTML('beforeend',`<button class="module-card admin-module" id="openAdministration"><span class="module-card-icon">${moduleIcon('M12 3l8 4v5c0 5-8 9-8 9s-8-4-8-9V7l8-4zM9 12l2 2 4-4')}</span><small>ADMINISTRAÇÃO DA PLATAFORMA</small><h2>Usuários e acessos</h2><p>Perfis, áreas, equipes e permissões de consulta e edição.</p><span class="module-card-link">Gerenciar plataforma →</span></button>`);$('#openAdministration')?.addEventListener('click',()=>openModule('administration'));$('#openCommercial').onclick=()=>openModule('commercial');$('#openLogistics').onclick=()=>openModule('logistics');$('#hubLogout').onclick=async()=>{try{await api('/api/logout',{method:'POST'});}finally{location.reload();}};}
+function showModules(){state.module='hub';state.page='hub';sendDashboardActivity();++state.requestId;++LOG.epoch;destroyCharts();if(state.map){try{state.map.remove()}catch{}state.map=null;}$('#appView').classList.add('hidden');$('#loginView').classList.add('hidden');document.body.dataset.module='hub';let el=$('#moduleHub');if(!el){el=document.createElement('section');el.id='moduleHub';el.className='module-hub';document.body.append(el);}el.classList.remove('hidden');el.innerHTML=`<header class="hub-header"><img src="${esc($('.login-logo').src)}" alt="Rebanho"><div><span>${esc(state.user?.nome||state.user?.login||'')}</span><button class="btn ghost" id="hubLogout">Sair</button></div></header><main class="hub-main"><span class="history-eyebrow">REBANHO · INTELIGÊNCIA DE GESTÃO</span><h1>Qual operação vamos acompanhar?</h1><p>Escolha um painel para acessar os indicadores da sua área.</p><div class="module-cards"><button class="module-card commercial-module" id="openCommercial"><span class="module-card-icon">${moduleIcon(LOG_PAGES.overview[2])}</span><small>GESTÃO COMERCIAL</small><h2>Comercial</h2><p>Faturamento, metas, pedidos, clientes, produtos e cobertura territorial.</p><span class="module-card-link">Abrir Supervisão ${moduleIcon("M7 17L17 7M7 7h10v10")}</span></button><button class="module-card logistics-module" id="openLogistics"><span class="module-card-icon">${moduleIcon(LOG_PAGES.fleet[2])}</span><small>GESTÃO OPERACIONAL</small><h2>Logística</h2><p>Cargas, rotas, entregas, motoristas, ocorrências e desempenho.</p><span class="module-card-link">${logAllowed()?'Abrir Logística':'Acesso para perfis de gestão'} ${moduleIcon("M7 17L17 7M7 7h10v10")}</span></button></div></main>`;if(state.user?.transportOnly){$('#openLogistics h2').textContent='Transportadoras';$('#openLogistics small').textContent='ACOMPANHAMENTO DE TRANSPORTADORAS';$('#openLogistics p').textContent='Entregas, prazos, ocorrências e acompanhamento das notas.';}$('#openCommercial').hidden=!areaAllowed('commercial');$('#openLogistics').hidden=!logAllowed();if(state.user?.perfil==='ADMIN')$('.module-cards').insertAdjacentHTML('beforeend',`<button class="module-card admin-module" id="openAdministration"><span class="module-card-icon">${moduleIcon('M12 3l8 4v5c0 5-8 9-8 9s-8-4-8-9V7l8-4zM9 12l2 2 4-4')}</span><small>ADMINISTRAÇÃO DA PLATAFORMA</small><h2>Usuários e acessos</h2><p>Perfis, áreas, equipes e permissões de consulta e edição.</p><span class="module-card-link">Gerenciar plataforma →</span></button>`);$('#openAdministration')?.addEventListener('click',()=>openModule('administration'));$('#openCommercial').onclick=()=>openModule('commercial');$('#openLogistics').onclick=()=>openModule('logistics');$('#hubLogout').onclick=()=>logoutAndLeave();}
 async function openModule(which){if(which==='administration'&&state.user?.perfil!=='ADMIN'||which==='commercial'&&!areaAllowed('commercial')||which==='logistics'&&!logAllowed()){alert('Seu usuário não tem acesso a esta área.');return;}
 // Troca de área: cancela o que a área anterior ainda estava desenhando e limpa a tela antes de abrir a nova.
 ++state.requestId;++LOG.epoch;destroyCharts();if(state.map){try{state.map.remove()}catch{}state.map=null;}$('#content').innerHTML='';$('#biEditBar')?.remove();$('#biPanel')?.remove();state.module=which;sendDashboardActivity();document.body.dataset.module=which;$('#moduleHub')?.classList.add('hidden');$('#appView').classList.remove('hidden');renderUser();if(!state.shellBound){bindShell();state.shellBound=true;}if(!$('#switchModule')){const b=document.createElement('button');b.type='button';b.id='switchModule';b.className='btn ghost module-switch';b.innerHTML=moduleIcon('M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z')+'<span>Áreas</span>';b.onclick=()=>{$('#menuClose')?.click();showModules();};$('.header-account').prepend(b);}
 $('#switchModule').classList.toggle('hidden',state.user?.formationOnly===true);
 $('#appMenu .menu-footer').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';document.title=which==='logistics'?'Rebanho · Logística':'Rebanho · Supervisão';$('#appMenu .menu-caption').textContent=which==='logistics'?'PAINEL LOGÍSTICO':'PAINEL COMERCIAL';$('#appMenu .menu-heading strong').textContent=which==='logistics'?'Inteligência logística':'Inteligência comercial';$('.topbar .eyebrow').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';$('#refreshData').innerHTML='<span aria-hidden="true">↻</span> '+(which==='logistics'?'Atualizar dados':'Atualizar bases');$('#refreshData').disabled=false;
-if(which==='administration'){state.page='users';document.title='Rebanho · Administração';$('.topbar .eyebrow').textContent='Central Rebanho';$('#pageTitle').textContent='Administração da plataforma';$('#pageSubtitle').textContent='Usuários, áreas e permissões';$('#activeMenuLabel').textContent='Administração';$('#appMenu .menu-heading strong').textContent='Administração';$('#appMenu .menu-caption').textContent='PLATAFORMA';$('#logFilters')?.classList.add('hidden');$('.filterbar').classList.add('hidden');$('#dataStatus').classList.add('hidden');$('#refreshData').hidden=true;$('#periodChip').hidden=true;$('#lastBaseUpdate').textContent='';$('#content').className='admin-content';renderUsers();return;}$('#refreshData').hidden=false;$('#periodChip').hidden=false;if(which==='commercial'){$('#content').className='';state.page=state.commercialPage||'overview';$('#activeMenuLabel').textContent=PAGE_META[state.page]?.[0]||'Comercial';$$('#appMenu [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===state.page));$('#logFilters')?.classList.add('hidden');if(!BI.published)await biInit();if(!state.worker)initData();else queryPage();}
+if(which==='administration'){state.page='users';document.title='Rebanho · Administração';$('.topbar .eyebrow').textContent='Central Rebanho';$('#pageTitle').textContent='Administração da plataforma';$('#pageSubtitle').textContent='Usuários, áreas e permissões';$('#activeMenuLabel').textContent='Administração';$('#appMenu .menu-heading strong').textContent='Administração';$('#appMenu .menu-caption').textContent='PLATAFORMA';$('#logFilters')?.classList.add('hidden');$('.filterbar').classList.add('hidden');$('#dataStatus').classList.add('hidden');$('#refreshData').hidden=true;$('#periodChip').hidden=true;$('#lastBaseUpdate').textContent='';$('#content').className='admin-content';renderUsers();return;}$('#refreshData').hidden=false;$('#periodChip').hidden=false;if(which==='commercial'){$('#content').className='';state.page=state.commercialPage||'overview';$('#activeMenuLabel').textContent=PAGE_META[state.page]?.[0]||'Comercial';$$('#appMenu [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===state.page));$('#logFilters')?.classList.add('hidden');if(!BI.published&&!BI.ready)BI.ready=biInit().finally(()=>{BI.ready=null;});if(!state.worker){ovStartEarlyTeams();initData();}else{if(BI.ready)await BI.ready;queryPage();}}
 else{if(!logPageAllowed(LOG.page))LOG.page=['formation','agenda','transport','overview'].find(logPageAllowed)||'unavailable';
  if(LOG.page==='transport'){LOG.indicatorTab='transport';LOG.kind='transport';}
  state.page='logistics';setStatus('',false);logNav();$('.filterbar').classList.add('hidden');logShow();logLoad(LOG.kind,false,true);if(!LOG.timer)LOG.timer=setInterval(()=>{if(state.module==='logistics'&&!document.hidden){
