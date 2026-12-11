@@ -1916,7 +1916,7 @@ function mpDrawCross(){
 // ===== Cidades (página única no visual das páginas novas) =====
 // Situação no mapa: crescendo/caindo a partir deste percentual contra o mesmo período do ano anterior. Mude aqui.
 const CIDADES_FAIXA_ESTAVEL=10;
-const CD={line:'all',mode:'situation',pick:'',sort:'revenue',dir:-1,query:'',limit:25,opp:'lost',oppLimit:20,clientsOpen:false,clientLimit:20,context:null,loading:null,error:''};
+const CD={line:'all',mode:'situation',pick:'',sit:[],sort:'revenue',dir:-1,query:'',limit:25,opp:'lost',oppLimit:20,clientsOpen:false,clientLimit:20,context:null,loading:null,error:''};
 const CD_SITUATION={up:['Crescendo','#2f9e6e'],stable:['Estável','#5b7fd1'],down:['Caindo','#e08a2e'],lost:['Sem venda há 90+ dias','#c94a43'],none:['Sem responsável','#c9d0dc']};
 const CD_MODES=[['situation','Situação'],['revenue','Faturamento'],['growth','Variação'],['coverage','Cobertura'],['potential','Potencial'],['owner','Responsável']];
 // Uma cor por RCA (cores bem diferentes entre si; vizinhas na lista ficam distantes no tom).
@@ -2007,37 +2007,70 @@ function renderCidades(p){
   cdDrawCard();cdDrawTable();cdDrawOpp();cdRenderMap();
 }
 function cdRow(key){return CD.p?.city?.rows.find(r=>r.key===key)||null;}
+// Situação das cidades como filtro: clique filtra mapa, painel e tabela; clique de novo desfaz; Ctrl/Shift soma.
+function cdSitOk(r){return !CD.sit.length||CD.sit.includes(r?.situation);}
+function cdSitToggle(s,add){
+  if(!CD_SITUATION[s])return;
+  const on=CD.sit.includes(s);
+  CD.sit=add?(on?CD.sit.filter(x=>x!==s):[...CD.sit,s]):(on&&CD.sit.length===1?[]:[s]);
+  CD.limit=25;cdDrawCard();cdDrawTable();cdPaintMap();
+}
+function cdSitBind(root){(root||document).querySelectorAll('[data-cd-sit]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();cdSitToggle(b.dataset.cdSit,e.ctrlKey||e.metaKey||e.shiftKey);});}
+function cdSitLabel(){return CD.sit.map(s=>CD_SITUATION[s]?.[0]||s).join(' + ');}
+// Clientes da cidade numa janela por cima da página (fecha no ✕, no Esc ou clicando fora).
+function cdOpenClients(){
+  const r=cdRow(CD.pick);if(!r)return;
+  let d=$('#cdClientsDialog');
+  if(!d){d=document.createElement('dialog');d.id='cdClientsDialog';d.className='pd-hist-dialog cd-clients-dialog';d.innerHTML='<button type="button" class="pd-hist-close" aria-label="Fechar">✕</button><section id="cdClientsPop"></section>';document.body.append(d);
+    d.querySelector('.pd-hist-close').onclick=()=>d.close();d.addEventListener('click',e=>{if(e.target===d)d.close();});}
+  CD.clientLimit=20;cdDrawClients();if(!d.open)d.showModal();
+}
+function cdDrawClients(){
+  const host=$('#cdClientsPop'),r=cdRow(CD.pick);if(!host||!r)return;
+  const list=r.clients||[],shown=list.slice(0,CD.clientLimit);
+  const count=new Map();list.forEach(x=>count.set(x.band,(count.get(x.band)||0)+1));
+  host.innerHTML=`<p class="ov-k">Clientes da cidade</p><p class="cd-card-title">${esc(r.city)} · ${esc(r.uf)}</p>
+  <p class="ov-s">${integer(list.length)} clientes ativos, em risco ou inativos recentes${count.size?' · '+[...count].map(([b,n])=>esc(b)+' '+integer(n)).join(' · '):''}</p>
+  <div class="ov-table-wrap"><table class="ov-table mp-table cd-client-table"><thead><tr><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Situação</th><th data-sort-ready="1" class="num">Dias</th><th data-sort-ready="1" class="num">Média 12m</th></tr></thead><tbody>${shown.map(x=>`<tr><td><b>${esc(x.name)}</b><small class="ov-s ct-code">Cód. ${esc(x.id)}${x.bought?' · comprou no período':''}</small></td><td>${esc(x.rca)}</td><td>${esc(x.band)}</td><td class="num">${pdDaysChip(x.days)}</td><td class="num">${money(x.avg12,true)}</td></tr>`).join('')||'<tr><td colspan="5">Nenhum cliente ativo, em risco ou inativo recente.</td></tr>'}</tbody></table></div>${pdMore('cdClientsMore',shown.length,list.length,20,'clientes')}`;
+  const more=$('#cdClientsMore');if(more)more.onclick=()=>{CD.clientLimit+=20;cdDrawClients();};
+}
 function cdOpen(key,scroll){CD.pick=key;CD.clientsOpen=false;CD.clientLimit=20;cdDrawCard();cdPaintMap();CD.drawLabels?.();if(scroll)$('#cdCard')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
 // Sem cidade escolhida: visão geral da regional (cidades do território no recorte).
 function cdDrawOverview(host,c){
-  const k=c.kpis,terr=c.rows.filter(r=>r.inTerritory),lyLabel=c.period.month==null?String(c.period.year-1):MONTH_NAMES[c.period.month-1]+'/'+String(c.period.year-1).slice(2);
+  const all=c.rows.filter(r=>r.inTerritory),terr=all.filter(cdSitOk),lyLabel=c.period.month==null?String(c.period.year-1):MONTH_NAMES[c.period.month-1]+'/'+String(c.period.year-1).slice(2);
   const sups=[...new Set(terr.map(r=>r.ownerSupervisor).filter(Boolean))],rcaSel=normalizeMulti(state.filters.rca);
   const title=rcaSel.length===1?((c.rcaOptions||[]).find(o=>o.code===rcaSel[0])?.name||'Território do RCA'):sups.length===1?'Regional '+sups[0]:sups.length?'Todas as regionais ('+integer(sups.length)+')':'Território';
   const sum=f=>terr.reduce((a,r)=>a+(Number(r[f])||0),0),risk=sum('risk'),inactive=sum('inactive'),terrRev=sum('revenue');
+  let k=c.kpis;
+  if(CD.sit.length){const rev=terrRev,ly=sum('lastYear'),act=sum('active'),pos=sum('positive'),bov=sum('bov');
+    k={...k,revenue:rev,growth:ly>0?(rev/ly-1)*100:null,active:act,positive:pos,clientCoverage:act?pos/act*100:null,bov,hasHerd:k.hasHerd,territory:terr.length,territoryWithSale:terr.filter(r=>r.revenue>0).length};}
   const per=k.bov>0?terrRev/(k.bov/1000):null;
-  const count=new Map();terr.forEach(r=>count.set(r.situation,(count.get(r.situation)||0)+1));
+  const count=new Map();all.forEach(r=>count.set(r.situation,(count.get(r.situation)||0)+1));
   const top=terr.filter(r=>r.revenue>0).sort((a,b)=>b.revenue-a.revenue).slice(0,5);
   const lost=terr.filter(r=>r.avg12>0&&r.lastDays!=null&&r.lastDays>=90).sort((a,b)=>b.avg12-a.avg12);
-  const link=r=>`<button type="button" class="cd-link cd-open" data-cd-open="${esc(r.key)}">${esc(r.city)}</button>`;
-  host.innerHTML=`<div class="cd-card-head"><div><p class="ov-k">Visão geral</p><p class="cd-card-title">${esc(title)}</p>
-    <p class="ov-s">${integer(k.territory)} cidades no território · ${integer(k.territoryWithSale)} com venda · clique numa cidade para abrir a ficha</p></div></div>
+  const maxTop=top[0]?.revenue||1,maxLost=lost[0]?.avg12||1;
+  const rank=(list,val,max,sub)=>`<ol class="cd-rank">${list.map(r=>`<li><button type="button" class="cd-rank-name" data-cd-open="${esc(r.key)}" title="Abrir a ficha de ${esc(r.city)}">${esc(r.city)}</button><span class="cd-rank-bar"><i style="width:${Math.max(4,Math.round(val(r)/max*100))}%;background:${CD_SITUATION[r.situation]?.[1]||'#5b7fd1'}"></i></span><b>${sub(r)}</b></li>`).join('')}</ol>`;
+  const sitOn=CD.sit.length>0;
+  host.innerHTML=`<div class="cd-card-head"><div><p class="ov-k">Visão geral${sitOn?' · filtrado':''}</p><p class="cd-card-title">${esc(title)}</p>
+    <p class="ov-s">${sitOn?`Só cidades <b>${esc(cdSitLabel())}</b>: ${integer(terr.length)} de ${integer(all.length)} · <button type="button" class="cd-link cd-open" id="cdSitClear">tirar filtro</button>`:`${integer(k.territory)} cidades no território · ${integer(k.territoryWithSale)} com venda · clique numa cidade para abrir a ficha`}</p></div></div>
   <div class="cd-card-grid">
     <div><span class="ov-s">Faturamento</span><b>${money(k.revenue,true)}</b><small>${cdVar(k.growth)} vs ${esc(lyLabel)}</small></div>
     <div><span class="ov-s">Cobertura de clientes</span><b>${k.clientCoverage==null?'—':pct(k.clientCoverage)}</b><small>${integer(k.positive)} de ${integer(k.active)} ativos</small></div>
     <div><span class="ov-s">Em risco / inativos</span><b>${integer(risk)} / ${integer(inactive)}</b><small>60–89 dias / 90–179 dias</small></div>
     <div><span class="ov-s">Potencial</span><b>${k.hasHerd&&k.bov>0?cdFmtBov(k.bov)+' cab.':'—'}</b><small>${per==null?'sem dado do IBGE':money(per,true)+' por mil cabeças'}</small></div>
   </div>
-  <div><p class="cd-card-k">Situação das cidades</p><div class="cd-chips">${Object.keys(CD_SITUATION).filter(s=>count.get(s)).map(s=>`<span class="cd-chip cd-chip-sit">${cdSit(s)} ${integer(count.get(s))}</span>`).join('')||'<span class="ov-s">Nenhuma cidade no território.</span>'}</div></div>
-  <div><p class="cd-card-k">Cidades que mais vendem</p><p class="ov-s cd-open-list">${top.length?top.map(r=>link(r)+' ('+money(r.revenue,true)+')').join(' · '):'Sem venda no período.'}</p></div>
-  <div><p class="cd-card-k">Cidades perdidas (${integer(lost.length)})</p><p class="ov-s cd-open-list">${lost.length?lost.slice(0,6).map(r=>link(r)+' ('+integer(r.lastDays)+' dias)').join(' · ')+(lost.length>6?' · e mais '+integer(lost.length-6):''):'Nenhuma.'}</p></div>`;
+  <div><p class="cd-card-k">Situação das cidades <span class="ov-s">· clique para filtrar</span></p><div class="cd-sits">${Object.keys(CD_SITUATION).filter(s=>count.get(s)).map(s=>{const on=CD.sit.includes(s);return `<button type="button" class="cd-sit-btn${on?' on':sitOn?' dim':''}" data-cd-sit="${s}" aria-pressed="${on}" title="${on?'Clique para tirar o filtro':'Filtrar mapa e tabela por '+esc(CD_SITUATION[s][0])}"><i style="background:${CD_SITUATION[s][1]}"></i><span>${esc(CD_SITUATION[s][0])}</span><b>${integer(count.get(s))}</b></button>`;}).join('')||'<span class="ov-s">Nenhuma cidade no território.</span>'}</div></div>
+  <div><p class="cd-card-k">Cidades que mais vendem</p>${top.length?rank(top,r=>r.revenue,maxTop,r=>money(r.revenue,true)):'<p class="ov-s">Sem venda no período.</p>'}</div>
+  <div><p class="cd-card-k">Cidades perdidas (${integer(lost.length)}) <span class="ov-s">· pela média mensal de 12 meses</span></p>${lost.length?rank(lost.slice(0,6),r=>r.avg12,maxLost,r=>integer(r.lastDays)+' dias')+(lost.length>6?`<p class="ov-s">e mais ${integer(lost.length-6)} na aba Oportunidades</p>`:''):'<p class="ov-s">Nenhuma.</p>'}</div>`;
   host.querySelectorAll('[data-cd-open]').forEach(b=>b.onclick=()=>{const key=b.dataset.cdOpen;cdOpen(key,false);document.querySelectorAll('.cd-row').forEach(x=>x.classList.toggle('on',x.dataset.cdCity===key));});
+  cdSitBind(host);const sc=$('#cdSitClear');if(sc)sc.onclick=()=>{CD.sit=[];CD.limit=25;cdDrawCard();cdDrawTable();cdPaintMap();};
 }
 function cdDrawCard(){
   const host=$('#cdCard'),r=cdRow(CD.pick),c=CD.p?.city;if(!host)return;
   if(!r){if(c)cdDrawOverview(host,c);else host.innerHTML='<p class="ov-s">Clique num município do mapa ou numa linha da tabela.</p>';return;}
   const lyLabel=c.period.month==null?String(c.period.year-1):MONTH_NAMES[c.period.month-1]+'/'+String(c.period.year-1).slice(2);
   const missing=r.missing||[],has=r.deps||[];
-  const list=r.clients||[],shown=list.slice(0,CD.clientLimit);
+  const list=r.clients||[];
   host.innerHTML=`<button type="button" class="cd-link cd-back" id="cdBack">← Visão geral da regional</button><div class="cd-card-head"><div><p class="ov-k">Ficha da cidade</p><p class="cd-card-title">${esc(r.city)} · ${esc(r.uf)}</p>
     <p class="ov-s">${r.inTerritory?`Responsável: <b>${esc(r.owner||'sem responsável')}</b>${c.line==='all'&&r.health&&r.health!==r.owner?` · Saúde: <b>${esc(r.health)}</b>`:''}${r.route?' · Rota: '+esc(r.route):''}`:'Fora da matriz de cobertura'}</p></div>${cdSit(r.situation)}</div>
   <div class="cd-card-grid">
@@ -2050,24 +2083,23 @@ function cdDrawCard(){
   <div><p class="cd-card-k">Principais produtos</p><p class="ov-s">${r.top3.length?r.top3.map(x=>esc(x.name)+' ('+money(x.value,true)+')').join(' · '):'Sem venda no período.'}</p></div>
   <div><p class="cd-card-k">Último pedido</p><p class="ov-s">${r.lastOrder?esc(ovDate(r.lastOrder.date))+' · '+esc(r.lastOrder.client)+' · '+esc(r.lastOrder.rca):'Sem venda registrada.'}</p></div>
   ${r.outside?.length?`<div><p class="cd-card-k">Vendido por RCA de fora</p><p class="ov-s">${r.outside.map(o=>esc(o.rca)+' ('+money(o.value,true)+')').join(' · ')}</p></div>`:''}
-  <button type="button" class="cd-link" id="cdClients">${CD.clientsOpen?'Fechar lista de clientes':'Ver clientes da cidade ('+integer(list.length)+') →'}</button>
-  ${CD.clientsOpen?`<div class="ov-table-wrap"><table class="ov-table mp-table cd-client-table"><thead><tr><th data-sort-ready="1">Cliente</th><th data-sort-ready="1">RCA</th><th data-sort-ready="1">Situação</th><th data-sort-ready="1" class="num">Dias</th><th data-sort-ready="1" class="num">Média 12m</th></tr></thead><tbody>${shown.map(x=>`<tr><td><b>${esc(x.name)}</b><small class="ov-s ct-code">Cód. ${esc(x.id)}${x.bought?' · comprou no período':''}</small></td><td>${esc(x.rca)}</td><td>${esc(x.band)}</td><td class="num">${pdDaysChip(x.days)}</td><td class="num">${money(x.avg12,true)}</td></tr>`).join('')||'<tr><td colspan="5">Nenhum cliente ativo, em risco ou inativo recente.</td></tr>'}</tbody></table></div>${pdMore('cdClientsMore',shown.length,list.length,20,'clientes')}`:''}`;
-  $('#cdClients').onclick=()=>{CD.clientsOpen=!CD.clientsOpen;cdDrawCard();};
+  <button type="button" class="btn secondary small cd-clients-btn" id="cdClients"${list.length?'':' disabled'}>Ver clientes da cidade (${integer(list.length)})</button>`;
+  $('#cdClients').onclick=cdOpenClients;
   $('#cdBack').onclick=()=>{cdOpen('',false);document.querySelectorAll('.cd-row').forEach(x=>x.classList.remove('on'));};
-  const more=$('#cdClientsMore');if(more)more.onclick=()=>{CD.clientLimit+=20;cdDrawCard();};
 }
 function cdDrawTable(){
   const c=CD.p?.city,host=$('#cdTable');if(!c||!host)return;
   const q=normalize(CD.query);
   const cols=[['city','Cidade',''],['owner','RCA',''],['situation','Situação',''],['revenue','Faturamento','num'],['growth','vs ano ant.','num'],['active','Ativos','num'],['positive','Positivados','num'],['coverage','Cobertura','num'],['risk','Em risco','num'],['missing','Deptos ausentes',''],['outsideShare','% RCA de fora','num']];
-  let rows=c.rows.filter(r=>(r.inTerritory||r.revenue>0)&&(!q||normalize(r.city).includes(q)||normalize(r.owner).includes(q)));
+  let rows=c.rows.filter(r=>(r.inTerritory||r.revenue>0)&&cdSitOk(r)&&(!q||normalize(r.city).includes(q)||normalize(r.owner).includes(q)));
   const val=(r,k)=>k==='missing'?r.missing.length:k==='situation'?['up','stable','down','lost','none'].indexOf(r.situation):r[k];
   rows=rows.slice().sort((a,b)=>{const x=val(a,CD.sort),y=val(b,CD.sort);if(typeof x==='string'||typeof y==='string')return String(x??'').localeCompare(String(y??''),'pt-BR')*CD.dir;return ((x??-Infinity)-(y??-Infinity))*CD.dir;});
   const shown=rows.slice(0,CD.limit);
-  host.innerHTML=`<div class="ov-table-wrap cd-table-wrap"><table class="ov-table mp-table cd-table"><thead><tr>${cols.map(([k,l,cl])=>`<th data-sort-ready="1" class="${cl}"><button type="button" class="ct-sort ${CD.sort===k?'on':''}" data-cd-sort="${k}">${esc(l)}${CD.sort===k?(CD.dir<0?' ▼':' ▲'):''}</button></th>`).join('')}</tr></thead><tbody>${shown.map(r=>`<tr class="cd-row ${r.key===CD.pick?'on':''} ${r.inTerritory?'':'cd-out'}" data-cd-city="${esc(r.key)}"><td><b>${esc(r.city)}</b> <small class="ov-s">${esc(r.uf)}${r.inTerritory?'':' · fora da matriz'}</small></td><td>${esc(r.owner||'—')}</td><td>${cdSit(r.situation)}</td><td class="num"><b>${money(r.revenue,true)}</b></td><td class="num">${cdVar(r.growth)}</td><td class="num">${integer(r.active)}</td><td class="num">${integer(r.positive)}</td><td class="num">${r.coverage==null?'—':pct(r.coverage)}</td><td class="num">${integer(r.risk)}</td><td class="cd-missing">${r.missing.length?esc(r.missing.join(', ')):'—'}</td><td class="num">${r.outsideShare==null?'—':pct(r.outsideShare)}</td></tr>`).join('')||`<tr><td colspan="${cols.length}">Nenhuma cidade encontrada.</td></tr>`}</tbody></table></div>${pdMore('cdMore',shown.length,rows.length,25,'cidades')}`;
+  host.innerHTML=`${CD.sit.length?`<p class="cd-table-filter">Filtrado por situação: <b>${esc(cdSitLabel())}</b> · ${integer(rows.length)} cidades <button type="button" class="cd-link cd-open" data-cd-sit-clear>tirar filtro</button></p>`:''}<div class="ov-table-wrap cd-table-wrap"><table class="ov-table mp-table cd-table"><thead><tr>${cols.map(([k,l,cl])=>`<th data-sort-ready="1" class="${cl}"><button type="button" class="ct-sort ${CD.sort===k?'on':''}" data-cd-sort="${k}">${esc(l)}${CD.sort===k?(CD.dir<0?' ▼':' ▲'):''}</button></th>`).join('')}</tr></thead><tbody>${shown.map(r=>`<tr class="cd-row ${r.key===CD.pick?'on':''} ${r.inTerritory?'':'cd-out'}" data-cd-city="${esc(r.key)}"><td><b>${esc(r.city)}</b> <small class="ov-s">${esc(r.uf)}${r.inTerritory?'':' · fora da matriz'}</small></td><td>${esc(r.owner||'—')}</td><td>${cdSit(r.situation)}</td><td class="num"><b>${money(r.revenue,true)}</b></td><td class="num">${cdVar(r.growth)}</td><td class="num">${integer(r.active)}</td><td class="num">${integer(r.positive)}</td><td class="num">${r.coverage==null?'—':pct(r.coverage)}</td><td class="num">${integer(r.risk)}</td><td class="cd-missing">${r.missing.length?esc(r.missing.join(', ')):'—'}</td><td class="num">${r.outsideShare==null?'—':pct(r.outsideShare)}</td></tr>`).join('')||`<tr><td colspan="${cols.length}">Nenhuma cidade encontrada.</td></tr>`}</tbody></table></div>${pdMore('cdMore',shown.length,rows.length,25,'cidades')}`;
   $$('[data-cd-sort]').forEach(b=>b.onclick=()=>{const k=b.dataset.cdSort;if(CD.sort===k)CD.dir*=-1;else{CD.sort=k;CD.dir=['city','owner','situation'].includes(k)?1:-1;}cdDrawTable();});
   $$('[data-cd-city]').forEach(tr=>tr.onclick=()=>{cdOpen(tr.dataset.cdCity,true);$$('.cd-row').forEach(x=>x.classList.toggle('on',x===tr));});
   const more=$('#cdMore');if(more)more.onclick=()=>{CD.limit+=25;cdDrawTable();};
+  host.querySelectorAll('[data-cd-sit-clear]').forEach(b=>b.onclick=()=>{CD.sit=[];CD.limit=25;cdDrawCard();cdDrawTable();cdPaintMap();});
 }
 function cdDrawOpp(){
   const c=CD.p?.city,host=$('#cdOpp');if(!c||!host)return;
@@ -2115,12 +2147,14 @@ function cdScale(){
 }
 function cdLegend(scale){
   const host=$('#cdLegend');if(!host)return;
-  host.innerHTML=scale.legend.map(([col,l])=>`<span><i style="background:${col}"></i>${esc(l)}</span>`).join('')+(scale.note?`<small>${esc(scale.note)}</small>`:'');
+  const sitKey=l=>CD.mode==='situation'?Object.keys(CD_SITUATION).find(k=>CD_SITUATION[k][0]===l):null;
+  host.innerHTML=scale.legend.map(([col,l])=>{const k=sitKey(l);return k?`<button type="button" class="cd-leg-btn${CD.sit.includes(k)?' on':CD.sit.length?' dim':''}" data-cd-sit="${k}" aria-pressed="${CD.sit.includes(k)}"><i style="background:${col}"></i>${esc(l)}</button>`:`<span><i style="background:${col}"></i>${esc(l)}</span>`;}).join('')+(scale.note?`<small>${esc(scale.note)}</small>`:'')+(CD.mode==='situation'?'<small>clique numa situação para filtrar</small>':'');
+  cdSitBind(host);
 }
 function cdPaintMap(){
   const layers=CD.layers||[],c=CD.p?.city;if(!c)return;
   const scale=cdScale(),byKey=new Map(c.rows.map(r=>[r.key,r]));
-  for(const {layer,key,outside} of layers){if(outside){layer.setStyle({fillColor:'#ffffff',fillOpacity:.55,color:'#c9d0dc',weight:.4});continue;}const r=byKey.get(key),fill=scale.color(r),on=key===CD.pick;layer.setStyle({fillColor:fill||'#ffffff',fillOpacity:fill?.92:.6,color:on?'#0f1b3d':'#8b97ab',weight:on?2.6:.5});if(on)layer.bringToFront?.();}
+  for(const {layer,key,outside} of layers){if(outside){layer.setStyle({fillColor:'#ffffff',fillOpacity:.55,color:'#c9d0dc',weight:.4});continue;}const r=byKey.get(key),fill=scale.color(r),on=key===CD.pick,off=CD.sit.length&&fill&&!cdSitOk(r);layer.setStyle({fillColor:fill||'#ffffff',fillOpacity:off?.14:fill?.92:.6,color:on?'#0f1b3d':'#8b97ab',weight:on?2.6:.5});if(on)layer.bringToFront?.();}
   cdLegend(scale);
 }
 // Visão do supervisor: login de supervisor/RCA ou filtro de Supervisão/RCA escolhido. Aí o mapa mostra só as cidades do território dele.
