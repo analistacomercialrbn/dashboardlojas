@@ -1837,7 +1837,7 @@ async function fetchServerDataset(force,knownInfo=null,ranges=null){
   let received=0,expected=ranges?ranges.reduce((a,[x,y])=>a+Math.max(0,y-x),0):(Number(SERVER_INFO.recordCount)||0);
   let compressed=typeof DecompressionStream==='function'&&typeof Response==='function'&&typeof Blob==='function';
 const pageSize=10000;
-const concurrency=4;
+const concurrency=6;
   const consume=records=>{
     for(const row of records||[]){
       if(!row)continue;
@@ -3342,6 +3342,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@57c569a67909bb3d4ce5e9a33c73da4320b4472f/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-MY0V8AeXGYV/O+vZ7LiLlKSTxb0b4UyGjHrGQywurm0u5CNxItLOqFYsN7TBy9mW" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@e22f9415cc6c088354a0724bd4a563c45c61ec0e/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-VN8B5GtQOPwiWApE804bw8M7xNNPk/mIG7wX+jwc1i06QvNJzmONTjhoB+bMFr/n" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
