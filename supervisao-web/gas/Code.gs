@@ -532,6 +532,7 @@ function dashboardAction_(user, action, payload) {
     if (action === 'activity') return recordDashboardActivity_(user, payload.module);
     if (action === 'userActivity') return dashboardActivityOverview_(user);
     requireArea_(user,'commercial');
+    if(action==='planning')return planningWeek_(user,payload);
     if(action==='portfolioClients')return portfolioClients_(user);
     if(action==='teamsView')return teamsView_(user,payload);
     if(action==='productsView')return productsView_(user,payload);
@@ -1266,6 +1267,29 @@ function instalarGatilhosVendasRbn_() {
   ScriptApp.newTrigger('sincronizarVendasRbn').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('atualizarCacheVendasRbn').timeBased().everyMinutes(5).create();
   return {ok:true, gatilhos:funcs};
+}
+
+// ── Fechamento da semana ──
+// Programação, atendimentos e pedidos dos vendedores na plataforma Força de Vendas (rota vendas-sync, acao=planejamento).
+// Só leitura: não grava em planilha nenhuma. Guarda a resposta 10 minutos no cache e filtra pelo recorte do usuário.
+function planningWeek_(user,payload){
+ const weeks=Math.min(Math.max(Math.floor(Number(payload&&payload.weeks))||8,1),12);
+ const today=Utilities.formatDate(new Date(),'America/Fortaleza','yyyy-MM-dd');
+ const d=new Date(today+'T12:00:00Z'),monday=new Date(d.getTime()-((d.getUTCDay()+6)%7)*86400000);
+ const iso=t=>new Date(t).toISOString().slice(0,10);
+ const inicio=iso(monday.getTime()-(weeks-1)*7*86400000),fim=iso(monday.getTime()+13*86400000);
+ const cache=CacheService.getScriptCache(),key='DASH_PLANNING_V1_'+inicio+'_'+fim;
+ let data=null;
+ if(!(payload&&payload.force===true)){const saved=cache.get(key);if(saved){try{data=JSON.parse(saved);}catch(e){data=null;}}}
+ if(!data){
+  data=rbnApi_(rbnConfig_(),'acao=planejamento&inicio='+inicio+'&fim='+fim);
+  if(!data||!Array.isArray(data.linhas))throw new Error('A plataforma não devolveu o fechamento da semana.');
+  data.atualizado_em=new Date().toISOString();
+  const text=JSON.stringify(data);if(text.length<95000)cache.put(key,text,600);
+ }
+ const names={};readAuxiliary_().rcas.forEach(r=>{names[String(r.code)]={name:r.name,supervisor:r.supervisor};});
+ const linhas=data.linhas.filter(l=>userAllowsRca_(user,l.cod_rca)).map(l=>{const n=names[String(l.cod_rca)]||{};return Object.assign({},l,{rca_nome:String(n.name||('RCA '+l.cod_rca)),supervisor:String(n.supervisor||'Sem supervisão')});});
+ return {ok:true,hoje:String(data.hoje||today),inicio:inicio,fim:fim,semana_atual:iso(monday.getTime()),atualizado_em:data.atualizado_em,linhas:linhas};
 }
 
 function rbnConfig_() {
