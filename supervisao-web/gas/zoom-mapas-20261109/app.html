@@ -1279,6 +1279,8 @@ body.ov-exporting .tv-scope{display:block}
 .tv-dep-card:hover{border-color:#9fb3d9}
 .tv-dep-card .ov-k{margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tv-dep-card-v{margin:0 0 6px;font-size:20px;font-weight:800;color:#223d75}
+.tv-dep-card-v.tone-green{color:#23a570}.tv-dep-card-v.tone-yellow{color:#b8891a}.tv-dep-card-v.tone-red{color:#cd5b58}
+.tv-deps td.tv-dep-cell .tv-dep-line{justify-content:flex-end}
 .tv-dep-card .tv-hs{margin:6px 0 0}
 .tv-dep-bar{display:block;height:5px;border-radius:3px;background:#edf1f7;overflow:hidden;margin:3px 0 2px}
 .tv-dep-bar s{display:block;height:100%;border-radius:3px;background:#c3cbd8;text-decoration:none}
@@ -2315,9 +2317,11 @@ function runningCalendar(y,m){const lat=exLatest();return y===lat.getUTCFullYear
 // Projeção do painel: faturado pelo ritmo de dias úteis + 95% dos pedidos em aberto (o em aberto entra somado).
 function projPace(revenue,open,cal){return (cal&&cal.factor!=null?revenue*cal.factor:revenue)+(Number(open)||0);}
 function openAllTotals(filters){
-  const byRca=new Map();let total=0;
-  for(const o of filterOpenOrders({...filters,year:'Todos',month:'Todos',months:[]})){const v=(Number(o.value)||0)*PROJ_OPEN_RATE;total+=v;byRca.set(String(o.rca),(byRca.get(String(o.rca))||0)+v);}
-  return {byRca,total};
+  const byRca=new Map(),byRcaDep=new Map();let total=0;
+  for(const o of filterOpenOrders({...filters,year:'Todos',month:'Todos',months:[]})){const v=(Number(o.value)||0)*PROJ_OPEN_RATE;total+=v;byRca.set(String(o.rca),(byRca.get(String(o.rca))||0)+v);
+    // Também por RCA e departamento, para a aba Departamentos da Visão equipes.
+    const k=String(o.rca)+'|'+String(o.department??'');byRcaDep.set(k,(byRcaDep.get(k)||0)+v);}
+  return {byRca,byRcaDep,total};
 }
 // Mês (ou ano) que já virou no calendário: a previsão é o próprio faturado.
 function monthClosed(f){
@@ -3365,8 +3369,8 @@ onmessage=async(e)=>{
   if(msg.type==='init'){CACHE_KEY='server-daily-all-orders-v2|'+String(msg.userScope||'');FORCE_REFRESH=!!msg.force;PREFER_FRESH=!!msg.preferFresh;return init();}
   if(msg.type==='prefetch'){if(msg.productsMonth)productsServer(msg.productsMonth).catch(()=>{});return;}
   if(msg.type==='openTotals'){
-    try{const t=openAllTotals(msg.filters||{});postMessage({type:'openTotals',requestId:msg.requestId,byRca:[...t.byRca],total:t.total});}
-    catch(err){postMessage({type:'openTotals',requestId:msg.requestId,byRca:[],total:0});}
+    try{const t=openAllTotals(msg.filters||{});postMessage({type:'openTotals',requestId:msg.requestId,byRca:[...t.byRca],byRcaDep:[...t.byRcaDep],total:t.total});}
+    catch(err){postMessage({type:'openTotals',requestId:msg.requestId,byRca:[],byRcaDep:[],total:0});}
     return;
   }
   if(msg.type==='historyStudy'){
@@ -3396,6 +3400,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@f43be156019d2e59eb47ed16f70258883c82c653/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-YgtEahBAtkEm6+XMFz2wXCkL99A0bBdoAIPUlAWaDcd61zoR1SBC1UytVxU0hp47" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@546a60a50e11f9bd0907bc61acd7f164a58273ed/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-kADLFt/Hb+0YGLM2C6+KffoZ9PPBWNKK6sRKVj1tkFmYO8eSpoaZh68bhQnKSp20" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
