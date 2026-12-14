@@ -1173,18 +1173,19 @@ function tvDepsModel(payload){
 }
 // Célula da aba Departamentos: faturado e % na mesma linha, barra até a meta e a meta embaixo.
 function tvDepBar(att,tone){return `<i class="tv-dep-bar tone-${tone}" aria-hidden="true"><s style="width:${Math.max(0,Math.min(100,Number(att)||0)).toFixed(1)}%"></s></i>`;}
+// Célula da aba Departamentos: só o % da meta e a barra com a cor do ritmo. Sem valores em R$, porque o supervisor apresenta esta tela para a equipe.
 function tvDepCell(revenue,goal,cal,strong=false,extra=''){
   const r=Number(revenue)||0,factor=cal?.future?null:cal?.closed?1:cal?.factor,cls=`num tv-dep-cell${strong?' is-total':''}${extra?' '+extra:''}`;
-  if(goal==null||!(goal>0))return `<td class="${cls}"><div class="tv-dep-line">${r?`<b>${money(r,true)}</b>`:'<span class="ov-s">—</span>'}</div><span class="ov-s">sem meta</span></td>`;
+  if(goal==null||!(goal>0))return `<td class="${cls}"><span class="ov-s">${r?'sem meta':'—'}</span></td>`;
   const att=r/goal*100,tone=ovTone(factor==null?null:r*factor/goal*100);
-  return `<td class="${cls}"><div class="tv-dep-line"><b>${money(r,true)}</b><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></div>${tvDepBar(att,tone)}<span class="ov-s">meta ${money(goal,true)}</span></td>`;
+  return `<td class="${cls}"><div class="tv-dep-line"><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></div>${tvDepBar(att,tone)}</td>`;
 }
 // Cartões no topo da aba: um por departamento, com o total da equipe (clicar filtra a tela pelo departamento).
 function tvDepCards(cols,cal){
   if(!cols.length)return '';
   const factor=cal?.future?null:cal?.closed?1:cal?.factor;
   return `<section class="tv-dep-cards">${cols.map(c=>{const goal=c.hasGoal&&c.goal>0?c.goal:null,att=goal?c.revenue/goal*100:null,tone=goal?ovTone(factor==null?null:c.revenue*factor/goal*100):'muted';
-    return `<div class="tv-dep-card"${xfAttr('department',c.name)}><p class="ov-k">${esc(c.name||'Sem departamento')}</p><p class="tv-dep-card-v">${money(c.revenue,true)}</p>${goal?tvDepBar(att,tone):''}<p class="tv-hs">${goal?`<b class="tone-${tone}">${pct(att)}</b> de ${money(goal,true)}`:'sem meta no recorte'}</p></div>`;}).join('')}</section>`;
+    return `<div class="tv-dep-card"${xfAttr('department',c.name)}><p class="ov-k">${esc(c.name||'Sem departamento')}</p><p class="tv-dep-card-v${goal?' tone-'+tone:''}">${goal?pct(att):'—'}</p>${goal?tvDepBar(att,tone):''}<p class="tv-hs">${goal?'da meta':'sem meta no recorte'}</p></div>`;}).join('')}</section>`;
 }
 function renderTeamsDepartments(payload){
   ovEnsureTopTools();
@@ -1200,16 +1201,16 @@ function renderTeamsDepartments(payload){
   const withGoal=lines.filter(l=>l.goal>0).length;
   const read=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(payload.updatedAt));
   const supplier=normalizeMulti(state.filters.supplier).length>0;
-  const notes=['Cada célula: faturado no período, meta do RCA no departamento e % da meta já faturado. A cor segue o ritmo: projeção pelos dias úteis ≥ 100% verde, de 90% a 99,9% amarelo, abaixo de 90% vermelho'+(payload.calendar?.multi?'. Com vários meses, a projeção leva os dias úteis de todos os meses juntos.':'.'),
-    supplier?'Com fornecedor escolhido não existe meta, por isso aparece só o faturado.':'',
+  const notes=['Cada célula: % da meta do RCA no departamento já faturado (os valores em R$ não aparecem nesta tela, que é usada na apresentação com a equipe). A cor segue o ritmo: projeção pelos dias úteis ≥ 100% verde, de 90% a 99,9% amarelo, abaixo de 90% vermelho'+(payload.calendar?.multi?'. Com vários meses, a projeção leva os dias úteis de todos os meses juntos.':'.'),
+    supplier?'Com fornecedor escolhido não existe meta, por isso as células ficam sem %.':'',
     outCols.length?outCols.join(', ')+' fica fora por padrão; escolha no filtro Departamento para ver.':'',
     'Somente RCAs ativos'+(TV_FORA_DA_PAGINA.length?'; '+TV_FORA_DA_PAGINA.join(', ')+' fora da página':'')+'. O total de cada RCA soma só os departamentos da tabela.'].filter(Boolean).join(' ');
   $('#content').className='teams-view tv-report';
   $('#content').innerHTML=`${teamsTabs(payload)}
   <section class="tv-hero">
     <div class="tv-hero-top">
-      <div class="tv-hero-title"><p class="ov-k">${esc(tvGroupLabel(TEAMS.group))} · ${esc(monthLabel)}</p><h2>Como cada RCA está em cada departamento?</h2><p class="tv-hs">Faturado × meta por departamento · ${esc(days)}</p><p class="tv-hs">${esc(scopeParts.join(' · '))}</p></div>
-      <div class="tv-hero-facts"><div><p class="ov-k">RCAs</p><p class="tv-hv">${integer(lines.length)}</p><p class="tv-hs">${integer(withGoal)} com meta nos departamentos</p></div><div><p class="ov-k">Faturado</p><p class="tv-hv">${money(total.revenue,true)}</p><p class="tv-hs">${total.goal?'meta '+money(total.goal,true):'sem meta no recorte'}</p></div><div><p class="ov-k">Da meta</p><p class="tv-hv">${total.goal?pct(total.revenue/total.goal*100):'—'}</p><p class="tv-hs">${integer(cols.length)} departamentos</p></div></div>
+      <div class="tv-hero-title"><p class="ov-k">${esc(tvGroupLabel(TEAMS.group))} · ${esc(monthLabel)}</p><h2>Como cada RCA está em cada departamento?</h2><p class="tv-hs">% da meta por departamento · ${esc(days)}</p><p class="tv-hs">${esc(scopeParts.join(' · '))}</p></div>
+      <div class="tv-hero-facts"><div><p class="ov-k">RCAs</p><p class="tv-hv">${integer(lines.length)}</p><p class="tv-hs">${integer(withGoal)} com meta nos departamentos</p></div><div><p class="ov-k">No ritmo da meta</p><p class="tv-hv">${integer(lines.filter(l=>l.goal>0&&ovTone(cal?.future?null:l.revenue*(cal?.closed?1:cal?.factor)/l.goal*100)==='green').length)}</p><p class="tv-hs">RCAs no verde no total</p></div><div><p class="ov-k">Da meta</p><p class="tv-hv">${total.goal?pct(total.revenue/total.goal*100):'—'}</p><p class="tv-hs">${integer(cols.length)} departamentos</p></div></div>
     </div>
   </section>
   ${lines.length?tvDepCards(cols,cal):''}
