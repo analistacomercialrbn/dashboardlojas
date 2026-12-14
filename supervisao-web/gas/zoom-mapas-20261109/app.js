@@ -1180,19 +1180,35 @@ function tvDepAtt(revenue,open,goal,cal){
   const p=cal?.closed||cal?.future?r:projOpenPace(r,Number(open)||0,cal);
   return p/goal*100;
 }
-function tvDepBar(att,tone){return `<i class="tv-dep-bar tone-${tone}" aria-hidden="true"><s style="width:${Math.max(0,Math.min(100,Number(att)||0)).toFixed(1)}%"></s></i>`;}
+// As três partes, como nas outras telas: faturado, faturado + 95% em aberto e projeção (tudo em % da meta, sem R$).
+function tvDepParts(revenue,open,goal,cal){
+  if(!(goal>0))return null;
+  const r=Number(revenue)||0,o=Number(open)||0,live=!cal?.closed&&!cal?.future;
+  return {real:r/goal*100,withOpen:live&&cal?.projOpen&&o>0?(r+o)/goal*100:null,proj:tvDepAtt(r,o,goal,cal)};
+}
+// Mesma barra da Visão equipes: faturado escuro, em aberto no meio, projeção clara e o risco da meta.
+function tvDepBar(parts,tone){
+  if(!parts)return '';
+  const scale=Math.max(100,Math.min(150,parts.proj||0),Math.min(150,parts.real||0)),w=v=>v==null||!Number.isFinite(Number(v))?0:Math.max(0,Math.min(100,Number(v)/scale*100)).toFixed(1);
+  return `<div class="tv-bar tv-dep-tvbar tone-${tone}" aria-hidden="true"><i class="p" style="width:${w(parts.proj)}%"></i>${parts.withOpen!=null?`<i class="o" style="width:${w(parts.withOpen)}%"></i>`:''}<i class="a" style="width:${w(parts.real)}%"></i><span class="g" style="left:${w(100)}%"></span></div>`;
+}
+function tvDepTitle(parts){return parts?'Faturado '+pct(parts.real)+(parts.withOpen!=null?' · com em aberto (95%) '+pct(parts.withOpen):'')+' · projeção '+pct(parts.proj)+' da meta':'';}
+function tvDepLegend(cal){
+  const open=cal?.projOpen&&!cal?.closed&&!cal?.future;
+  return `<p class="tv-dep-legend ov-s"><span><i class="k-a"></i>Faturado</span>${open?'<span><i class="k-o"></i>+ Em aberto (95%)</span>':''}<span><i class="k-p"></i>Projeção</span><span><i class="k-g"></i>Meta</span><span>O número grande é a projeção.</span></p>`;
+}
 // Célula: só o % da meta e a barra com a cor do ritmo. Sem valores em R$, porque o supervisor apresenta esta tela para a equipe.
 function tvDepCell(revenue,goal,cal,strong=false,extra='',open=0){
   const r=Number(revenue)||0,o=Number(open)||0,cls=`num tv-dep-cell${strong?' is-total':''}${extra?' '+extra:''}`;
   if(goal==null||!(goal>0))return `<td class="${cls}"><span class="ov-s">${r||o?'sem meta':'—'}</span></td>`;
-  const att=tvDepAtt(r,o,goal,cal),tone=cal?.future?'muted':ovTone(att);
-  return `<td class="${cls}"><div class="tv-dep-line"><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></div>${tvDepBar(att,tone)}</td>`;
+  const parts=tvDepParts(r,o,goal,cal),att=parts.proj,tone=cal?.future?'muted':ovTone(att);
+  return `<td class="${cls}" title="${esc(tvDepTitle(parts))}"><div class="tv-dep-line"><b class="tone-${tone} tv-dep-pct">${pct(att)}</b></div>${tvDepBar(parts,tone)}<span class="tv-dep-real ov-s">fat. ${pct(parts.real)}</span></td>`;
 }
 // Cartões no topo da aba: um por departamento, com o total da equipe (clicar filtra a tela pelo departamento).
 function tvDepCards(cols,cal){
   if(!cols.length)return '';
-  return `<section class="tv-dep-cards">${cols.map(c=>{const goal=c.hasGoal&&c.goal>0?c.goal:null,att=goal?tvDepAtt(c.revenue,c.open,goal,cal):null,tone=goal&&!cal?.future?ovTone(att):'muted';
-    return `<div class="tv-dep-card"${xfAttr('department',c.name)}><p class="ov-k">${esc(c.name||'Sem departamento')}</p><p class="tv-dep-card-v${goal?' tone-'+tone:''}">${goal?pct(att):'—'}</p>${goal?tvDepBar(att,tone):''}<p class="tv-hs">${goal?'da meta':'sem meta no recorte'}</p></div>`;}).join('')}</section>`;
+  return `<section class="tv-dep-cards">${cols.map(c=>{const goal=c.hasGoal&&c.goal>0?c.goal:null,parts=goal?tvDepParts(c.revenue,c.open,goal,cal):null,att=parts?parts.proj:null,tone=goal&&!cal?.future?ovTone(att):'muted';
+    return `<div class="tv-dep-card"${xfAttr('department',c.name)}${parts?` title="${esc(tvDepTitle(parts))}"`:''}><p class="ov-k">${esc(c.name||'Sem departamento')}</p><p class="tv-dep-card-v${goal?' tone-'+tone:''}">${goal?pct(att):'—'}</p>${tvDepBar(parts,tone)}<p class="tv-hs">${goal?'projeção da meta · faturado '+pct(parts.real):'sem meta no recorte'}</p></div>`;}).join('')}</section>`;
 }
 function renderTeamsDepartments(payload){
   ovEnsureTopTools();
@@ -1220,7 +1236,7 @@ function renderTeamsDepartments(payload){
       <div class="tv-hero-facts"><div><p class="ov-k">RCAs</p><p class="tv-hv">${integer(lines.length)}</p><p class="tv-hs">${integer(withGoal)} com meta nos departamentos</p></div><div><p class="ov-k">No ritmo da meta</p><p class="tv-hv">${integer(lines.filter(l=>l.goal>0&&!cal?.future&&ovTone(tvDepAtt(l.revenue,l.open,l.goal,cal))==='green').length)}</p><p class="tv-hs">RCAs no verde no total</p></div><div><p class="ov-k">Da meta</p><p class="tv-hv">${total.goal?pct(tvDepAtt(total.revenue,total.open,total.goal,cal)):'—'}</p><p class="tv-hs">${integer(cols.length)} departamentos</p></div></div>
     </div>
   </section>
-  ${lines.length?tvDepCards(cols,cal):''}
+  ${lines.length?tvDepLegend(cal)+tvDepCards(cols,cal):''}
   <section class="tv-rank">${lines.length&&cols.length?`<div class="ov-table-wrap"><table class="tv-table tv-deps"><thead><tr><th data-sort-ready="1">RCA</th>${cols.map(c=>`<th data-sort-ready="1" class="num">${esc(c.name||'Sem departamento')}</th>`).join('')}<th data-sort-ready="1" class="num tv-dep-totcol">Total</th></tr></thead><tbody>${lines.map(l=>`<tr><td class="tv-dep-name"${xfAttr('rca',l.row.code,l.row.name)}><b>${esc(l.row.name)}</b><span class="ov-s">RCA ${esc(l.row.code)} · ${esc(l.row.supervisor)}</span></td>${cols.map(c=>{const d=l.row.departments?.[c.name];return d?tvDepCell(d.revenue,d.goal,cal,false,'',d.open).replace('<td','<td'+xfAttr('department',c.name)):'<td class="num tv-dep-cell"><span class="ov-s">—</span></td>';}).join('')}${tvDepCell(l.revenue,l.goal,cal,true,'tv-dep-totcol',l.open)}</tr>`).join('')}</tbody><tfoot><tr class="tv-dep-total"><td class="tv-dep-name"><b>Total</b><span class="ov-s">${integer(lines.length)} RCAs</span></td>${cols.map(c=>tvDepCell(c.revenue,c.hasGoal?c.goal:null,cal,true,'',c.open).replace('<td','<td'+xfAttr('department',c.name))).join('')}${tvDepCell(total.revenue,total.goal,cal,true,'tv-dep-totcol',total.open)}</tr></tfoot></table></div>`:'<p class="ov-s tv-empty">'+(lines.length?'Nenhum faturamento ou meta por departamento neste recorte.':'Nenhum RCA ativo neste recorte. Confira a equipe, a supervisão e os filtros.')+'</p>'}
     <div class="tv-foot"><p class="ov-s">${esc(notes)}</p><p class="ov-s">Leitura: ${esc(read)}</p></div>
   </section>
