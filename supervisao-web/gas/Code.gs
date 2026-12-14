@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/84d1e43a0dc6735923a0abba6b1fc0c249bc2155/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/a7a17fd4b7f4550d188cf37203ce62702186750a/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -476,6 +476,7 @@ function auditAfter_(user, action, payload) {
   else if (action === 'users' && payload.save) auditLog_(who, 'Usuário salvo', String(payload.save.login || '') + ' · ' + String(payload.save.perfil || '') + (payload.save.ativo === true ? ' · ativo' : ' · desativado'));
   else if (action === 'biLayout' && ['publish', 'restore'].indexOf(payload.action) >= 0) auditLog_(who, payload.action === 'publish' ? 'Gráficos e páginas publicados' : 'Versão do BI restaurada', payload.action === 'restore' ? 'revisão ' + payload.version : '');
   else if (action === 'refresh') auditLog_(who, 'Atualização das bases solicitada', '');
+  else if (action === 'refreshTeams') auditLog_(who, 'Equipes e metas atualizadas', '');
   else if (action === 'ibgeRefresh') auditLog_(who, 'Dados do IBGE atualizados', '');
   else if (action === 'createIndicatorGoalsTab') auditLog_(who, 'Aba de metas por indicador criada', '');
   else if (action === 'coverage' && payload.force === true) auditLog_(who, 'Matriz de cobertura recalculada', '');
@@ -562,6 +563,10 @@ function dashboardAction_(user, action, payload) {
     if (action === 'refresh') {
       if (['ADMIN', 'GERENTE'].indexOf(user.perfil) < 0) throw new Error('Seu perfil não pode atualizar as bases.');
       return refreshDataset_();
+    }
+    if (action === 'refreshTeams') {
+      if (['ADMIN', 'GERENTE'].indexOf(user.perfil) < 0) throw new Error('Seu perfil não pode atualizar as bases.');
+      return refreshTeamsGoals_();
     }
     throw new Error('Ação inválida.');
 }
@@ -1896,6 +1901,42 @@ function refreshDataset_(){
     p.setProperties({SNAPSHOT_DATE_BASIS:'invoice',SNAPSHOT_SHEET_NAME:st.targetName,OPEN_ORDERS_SHEET_NAME:st.targetOpen,SNAPSHOT_UPDATED_AT:updatedAt,OPEN_ORDERS_UPDATED_AT:updatedAt,SNAPSHOT_LATEST_DATE:st.latest,SNAPSHOT_SALES_COUNT:String(st.salesCount),SNAPSHOT_RECORD_COUNT:String(st.recordCount),SNAPSHOT_RECENT_TOTALS:JSON.stringify(st.totals),AUTO_REFRESH_SOURCE_SIGNATURE:st.signature,RBN_CACHE_LAYOUT:JSON.stringify({sheet:st.targetName,fromMonth:st.fromMonth,recordCount:st.recordCount,headLength:st.headLength,historyCount:st.history.count,historyLatest:st.history.latest})},false);p.deleteProperty('VENDAS_RBN_CACHE_PENDENTE');p.deleteProperty('VENDAS_RBN_ULTIMO_ERRO_CACHE');rbnClearState_('RBN_CACHE_JOB');rbnStatus_('Atualizado');
     const result={ok:true,pending:false,mode:'incremental',fromMonth:st.fromMonth,latest:st.latest,salesCount:st.salesCount,recordCount:st.recordCount,updatedAt:updatedAt,totals:st.totals,openOrders:opened.count,durationMs:Date.now()-Date.parse(st.startedAt)};console.log('Cache publicado: '+JSON.stringify(result));return result;
   }catch(e){rbnStatus_('Falha na atualização',e);p.setProperty('VENDAS_RBN_CACHE_PENDENTE','1');throw e;}finally{lock.releaseLock();}
+}
+
+// Atualização rápida: relê só a base auxiliar (equipes, supervisores, metas e clientes) e troca o começo
+// da base publicada, sem refazer as vendas. As vendas são copiadas dentro da própria planilha de cache
+// (cópia do Google, sem passar pelo script), então leva segundos em vez de minutos.
+function refreshTeamsGoals_(){
+  const lock=namedLock_('comercial-base');if(!lock.tryLock(1000))return {ok:false,busy:true,message:'Já tem uma atualização das bases rodando agora. Espere alguns minutos e tente de novo.'};
+  const p=PropertiesService.getScriptProperties(),started=Date.now();
+  try{
+    if(rbnLoadState_('RBN_SALES_JOB')||rbnLoadState_('RBN_CACHE_JOB'))return {ok:false,busy:true,message:'As vendas estão sendo atualizadas agora. Quando terminar, clique de novo para trazer as equipes e metas.'};
+    const info=datasetInfo_(),sourceName=p.getProperty('SNAPSHOT_SHEET_NAME')||'DATASET';let layout=null;
+    try{layout=JSON.parse(p.getProperty('RBN_CACHE_LAYOUT')||'null');}catch(e){}
+    if(!info.exists||!info.layout||!layout)throw new Error('A base publicada ainda não está no formato da atualização rápida. Use "Atualizar vendas" uma vez.');
+    const cache=SpreadsheetApp.openById(CFG.cacheSpreadsheetId),source=cache.getSheetByName(sourceName);if(!source)throw new Error('A base publicada não foi encontrada na planilha de cache.');
+    const oldHead=Number(layout.headLength)||0,total=Number(info.recordCount)||0,rest=total-oldHead;
+    if(rest<=0||source.getLastRow()<total+1)throw new Error('A base publicada parece incompleta. Use "Atualizar vendas".');
+    // Confere a emenda: o último registro do começo é de cadastro e o primeiro depois dele não é.
+    const kind=row=>{try{return JSON.parse(String(source.getRange(row,1).getValue()||'{}')).type||'';}catch(e){return '';}},headTypes=['rca','goal','client'];
+    if((oldHead&&headTypes.indexOf(kind(oldHead+1))<0)||headTypes.indexOf(kind(oldHead+2))>=0)throw new Error('A arrumação da base publicada não bate com o registro. Use "Atualizar vendas".');
+    const aux=readAuxiliary_(),head=[];
+    aux.rcas.forEach(v=>head.push(JSON.stringify({type:'rca',value:v})));aux.goals.forEach(v=>head.push(JSON.stringify({type:'goal',value:v})));aux.clients.forEach(v=>head.push(JSON.stringify({type:'client',value:v})));
+    const targetName=sourceName==='DATASET_A'?'DATASET_B':'DATASET_A';let target=cache.getSheetByName(targetName);if(!target)target=cache.insertSheet(targetName);
+    const need=head.length+rest+1;if(target.getMaxRows()<need)target.insertRowsAfter(target.getMaxRows(),need-target.getMaxRows());
+    target.getRange(1,1,target.getMaxRows(),1).clearContent();
+    rbnWriteRecords_(cache,target,0,['NDJSON'].concat(head));
+    source.getRange(oldHead+2,1,rest,1).copyTo(target.getRange(head.length+2,1,rest,1),{contentsOnly:true});
+    SpreadsheetApp.flush();
+    const first=String(source.getRange(oldHead+2,1).getValue()),last=String(source.getRange(total+1,1).getValue());
+    if(String(target.getRange(head.length+2,1).getValue())!==first||String(target.getRange(head.length+rest+1,1).getValue())!==last)throw new Error('A cópia das vendas não conferiu; a base anterior foi mantida.');
+    const updatedAt=new Date().toISOString(),recordCount=head.length+rest;
+    p.setProperties({SNAPSHOT_SHEET_NAME:targetName,SNAPSHOT_RECORD_COUNT:String(recordCount),SNAPSHOT_UPDATED_AT:updatedAt,TEAMS_GOALS_UPDATED_AT:updatedAt,RBN_CACHE_LAYOUT:JSON.stringify(Object.assign({},layout,{sheet:targetName,recordCount:recordCount,headLength:head.length}))},false);
+    // Recorte dos supervisores fica 5 minutos guardado; limpa para valer na hora.
+    try{const users=loadUsers_();CacheService.getScriptCache().removeAll(Object.keys(users).map(login=>'DASH_SCOPE_'+digestHex_(login+'|'+String(users[login]&&users[login].supervisor||''))));}catch(e){console.warn('Recorte dos supervisores não foi limpo.');}
+    const result={ok:true,rcas:aux.rcas.length,goals:aux.goals.length,clients:aux.clients.length,updatedAt:updatedAt,durationMs:Date.now()-started};
+    console.log('Equipes e metas publicadas: '+JSON.stringify(result));return result;
+  }finally{lock.releaseLock();}
 }
 
 function rbnPeriods_(inicio,fim){const result=[];let cursor=inicio;while(cursor<=fim){const d=new Date(cursor+'T12:00:00Z'),end=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).toISOString().slice(0,10);result.push({inicio:cursor,fim:end<fim?end:fim});const next=new Date(end+'T12:00:00Z');next.setUTCDate(next.getUTCDate()+1);cursor=next.toISOString().slice(0,10);}return result;}
