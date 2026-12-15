@@ -297,7 +297,7 @@ const AUTH = {
   passwordChangeSessionSeconds: 600,
   pbkdf2Iterations: 200000
 };
-const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/1e4858df0242d142a06f1c81903d777d064c5e1f/supervisao-web/gas/zoom-mapas-20261109/app.html';
+const UI_BUNDLE_URL = 'https://raw.githubusercontent.com/analistacomercialrbn/dashboardlojas/9945f85495cde1ba520dbdd79ed8c8385773ddeb/supervisao-web/gas/zoom-mapas-20261109/app.html';
 
 function doGet() {
   const timing=centralTiming_('central.interface');
@@ -1296,9 +1296,11 @@ function planningWeek_(user,payload){
   data.atualizado_em=new Date().toISOString();
   const text=JSON.stringify(data);if(text.length<95000)cache.put(key,text,600);
  }
- const names={};readAuxiliary_().rcas.forEach(r=>{names[String(r.code)]={name:r.name,supervisor:r.supervisor};});
+ const names={},rcas=readAuxiliary_().rcas;rcas.forEach(r=>{names[String(r.code)]={name:r.name,supervisor:r.supervisor};});
  const linhas=data.linhas.filter(l=>userAllowsRca_(user,l.cod_rca)).map(l=>{const n=names[String(l.cod_rca)]||{};return Object.assign({},l,{rca_nome:String(n.name||('RCA '+l.cod_rca)),supervisor:String(n.supervisor||'Sem supervisão')});});
- return {ok:true,hoje:String(data.hoje||today),inicio:inicio,fim:fim,semana_atual:iso(monday.getTime()),atualizado_em:data.atualizado_em,linhas:linhas};
+ // Todos os vendedores ativos da aba RCA, para quem nunca programou também aparecer. Fica de fora o supervisor REBANHO (códigos da casa, sem rota).
+ const vendedores=rcas.filter(r=>r.active&&norm_(r.supervisor)!=='REBANHO'&&userAllowsRca_(user,r.code)).map(r=>({cod_rca:String(r.code),rca_nome:String(r.name),supervisor:String(r.supervisor||'Sem supervisão')}));
+ return {ok:true,hoje:String(data.hoje||today),inicio:inicio,fim:fim,semana_atual:iso(monday.getTime()),atualizado_em:data.atualizado_em,linhas:linhas,vendedores:vendedores};
 }
 
 function rbnConfig_() {
