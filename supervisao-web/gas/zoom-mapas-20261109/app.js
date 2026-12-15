@@ -313,7 +313,7 @@ function bindShell(){
     button.classList.toggle('is-open',opening);
     button.querySelector('span').textContent=opening?'−':'＋';
   });
-  $('#refreshData').addEventListener('click',()=>state.module==='logistics'?logLoad(LOG.kind,true):initData(true));
+  $('#refreshData').addEventListener('click',()=>state.module==='logistics'?logLoad(LOG.kind,true):canRefreshBases()&&initData(true));
   $('#logoutBtn').addEventListener('click',()=>logoutAndLeave());
 }
 
@@ -348,6 +348,8 @@ function createInlineDataEngine(source){
   }
   return engine;
 }
+// Só ADMIN e GERENTE podem refazer as bases comerciais (o Apps Script recusa os demais); para eles o botão nem aparece.
+function canRefreshBases(){return ['ADMIN','GERENTE'].includes(state.user?.perfil);}
 function initData(force=false,{preserveFilters=false,background=false,preferFresh=false}={}){
   // Em segundo plano, o processador atual continua respondendo às páginas; o novo só assume quando terminar.
   if(!background){state.loadingData=true;destroyCharts();if(state.worker)state.worker.terminate();}
@@ -1334,7 +1336,7 @@ function tvDaysText(cal){if(cal?.multi)return cal.closed?'meses encerrados':cal.
 function ovEnsureTopTools(){
   const right=$('.topbar-right');if(!right||$('#ovTopTools'))return;
   right.insertAdjacentHTML('afterbegin',`<div id="ovTopTools" class="ov-only ov-top-tools"><span id="ovBaseStatus" class="ov-base-status ov-noprint"></span><span id="ovCutoff" class="ov-cutoff">Corte dos dados: <b>—</b></span><label id="ovMarginToggle" class="ov-margin-toggle ov-noprint" hidden><input type="checkbox" id="companyShowMargin"> Mostrar margem</label><label id="projOpenToggle" class="ov-margin-toggle proj-open-toggle ov-noprint" title="Ligada: projeção = faturado no mês + 95% de todos os pedidos em aberto (inclusive bloqueados), pela conversão histórica da carteira. Desligada: ritmo de dias úteis."><input type="checkbox" id="projOpenBox"> Projeção com pedidos em aberto</label></div>`);
-  right.insertAdjacentHTML('beforeend',`<button type="button" class="btn ov-only ov-noprint" id="ovCopy">Copiar imagem</button><button type="button" class="btn primary ov-only ov-noprint" id="ovDownload">Baixar imagem</button>`);
+  right.insertAdjacentHTML('beforeend',`<button type="button" class="btn icon-btn ov-only ov-noprint" id="ovCopy" title="Copiar imagem" aria-label="Copiar imagem"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button><button type="button" class="btn primary icon-btn ov-only ov-noprint" id="ovDownload" title="Baixar imagem" aria-label="Baixar imagem"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"/><path d="m6 11 6 6 6-6"/><path d="M5 20h14"/></svg></button>`);
   renderBaseBadge();
   $('#ovCopy').onclick=()=>ovExport('copy');$('#ovDownload').onclick=()=>ovExport('download');
   $('#projOpenBox').checked=PROJ.open;
@@ -1547,7 +1549,7 @@ function ovTrimCanvas(canvas){
 async function ovExport(mode){
   const target=$('#appView'),buttons=[$('#ovCopy'),$('#ovDownload')];if(!target)return;
   buttons.forEach(b=>b&&(b.disabled=true));
-  const old=buttons[mode==='copy'?0:1]?.textContent;if(buttons[mode==='copy'?0:1])buttons[mode==='copy'?0:1].textContent='Gerando…';
+  const btn=buttons[mode==='copy'?0:1];if(btn){btn.classList.add('busy');btn.title='Gerando…';}
   const say=t=>{let el=$('#ovExportStatus');if(!el){el=document.createElement('p');el.id='ovExportStatus';el.className='ov-export-status ov-noprint';el.setAttribute('role','status');$('#content')?.prepend(el);}el.textContent=t;};
   try{
     const render=await loadHtml2canvas();
@@ -1569,7 +1571,7 @@ async function ovExport(mode){
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
     if(mode!=='copy')say('Imagem baixada: '+name);
   }catch(error){say('Não foi possível gerar a imagem. '+(error?.message||String(error)));}
-  finally{document.body.classList.remove('ov-exporting');buttons.forEach(b=>b&&(b.disabled=false));if(buttons[mode==='copy'?0:1])buttons[mode==='copy'?0:1].textContent=old;}
+  finally{document.body.classList.remove('ov-exporting');buttons.forEach(b=>b&&(b.disabled=false));if(btn){btn.classList.remove('busy');btn.title=mode==='copy'?'Copiar imagem':'Baixar imagem';}}
 }
 
 // ===== Indicadores adicionais por tela (payload.extras, calculado no processamento das bases) =====
@@ -1778,7 +1780,7 @@ function renderProdutos(p){
   const period=mpMonth(ex.month)+(ex.running?' até dia '+ex.cutDay:'');
   const cmp=ex.running?'até o mesmo dia':'mês inteiro';
   $('#content').innerHTML=`<div class="tv-toolbar mp-toolbar">${sup}${dep}<span class="ov-s mp-period">${esc(period)}${ex.fallback?' · “Todos os meses” não se aplica aqui: mostrando o mês mais recente':filterSeveralMonths()?' · com vários meses marcados, esta tela mostra o último deles':''}</span>${canMargin?`<button type="button" class="btn mp-top-xlsx" id="mpTopXlsx" ${ex.serverPending||ex.serverError?'disabled':''} title="Margem por departamento, do maior para o menor">${ex.serverPending?'Carregando margem…':'Baixar Excel de margem'}</button>`:''}</div>
-  ${ex.serverPending?'<p class="ov-s mt-loading">Carregando margem, desconto, quantidade e fornecedor do Apps Script… aparecem aqui assim que chegarem.</p>':''}${ex.serverError?`<p class="mp-warn">Margem, desconto, quantidade e fornecedor não carregaram agora (${esc(ex.serverError)}). Os demais números estão corretos; tente “Atualizar bases” ou recarregue a página.</p>`:''}
+  ${ex.serverPending?'<p class="ov-s mt-loading">Carregando margem, desconto, quantidade e fornecedor do Apps Script… aparecem aqui assim que chegarem.</p>':''}${ex.serverError?`<p class="mp-warn">Margem, desconto, quantidade e fornecedor não carregaram agora (${esc(ex.serverError)}). Os demais números estão corretos; ${canRefreshBases()?'tente “Atualizar bases” ou ':''}recarregue a página.</p>`:''}
   <section class="ov-hero mp-hero" aria-label="Mix e Produtos">
     <div class="mp-hero-grid">
       <div><p class="ov-k">Faturamento · ${esc(period)}</p><p class="mp-hv-lg">${money(k.revenue,true)}</p><p class="ov-hs">${money(k.revenue)}</p></div>
@@ -3964,7 +3966,7 @@ async function openModule(which){if(which==='administration'&&state.user?.perfil
 ++state.requestId;++LOG.epoch;destroyCharts();if(state.map){try{state.map.remove()}catch{}state.map=null;}$('#content').innerHTML='';$('#biEditBar')?.remove();$('#biPanel')?.remove();state.module=which;sendDashboardActivity();document.body.dataset.module=which;$('#moduleHub')?.classList.add('hidden');$('#appView').classList.remove('hidden');renderUser();if(!state.shellBound){bindShell();state.shellBound=true;}if(!$('#switchModule')){const b=document.createElement('button');b.type='button';b.id='switchModule';b.className='btn ghost module-switch';b.innerHTML=moduleIcon('M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z')+'<span>Áreas</span>';b.onclick=()=>{$('#menuClose')?.click();showModules();};$('.header-account').prepend(b);}
 $('#switchModule').classList.toggle('hidden',state.user?.formationOnly===true);
 $('#appMenu .menu-footer').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';document.title=which==='logistics'?'Rebanho · Logística':'Rebanho · Supervisão';$('#appMenu .menu-caption').textContent=which==='logistics'?'PAINEL LOGÍSTICO':'PAINEL COMERCIAL';$('#appMenu .menu-heading strong').textContent=which==='logistics'?'Inteligência logística':'Inteligência comercial';$('.topbar .eyebrow').textContent=which==='logistics'?'Dashboard de Logística':'Dashboard de Supervisão';$('#refreshData').innerHTML='<span aria-hidden="true">↻</span> '+(which==='logistics'?'Atualizar dados':'Atualizar bases');$('#refreshData').disabled=false;
-if(which==='administration'){state.page='users';document.title='Rebanho · Administração';$('.topbar .eyebrow').textContent='Central Rebanho';$('#pageTitle').textContent='Administração da plataforma';$('#pageSubtitle').textContent='Usuários, áreas e permissões';$('#activeMenuLabel').textContent='Administração';$('#appMenu .menu-heading strong').textContent='Administração';$('#appMenu .menu-caption').textContent='PLATAFORMA';$('#logFilters')?.classList.add('hidden');$('.filterbar').classList.add('hidden');$('#dataStatus').classList.add('hidden');$('#refreshData').hidden=true;$('#periodChip').hidden=true;$('#lastBaseUpdate').textContent='';$('#content').className='admin-content';renderUsers();return;}$('#refreshData').hidden=false;$('#periodChip').hidden=false;if(which==='commercial'){$('#content').className='';state.page=state.commercialPage||'overview';$('#activeMenuLabel').textContent=PAGE_META[state.page]?.[0]||'Comercial';$$('#appMenu [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===state.page));$('#logFilters')?.classList.add('hidden');if(!BI.published&&!BI.ready)BI.ready=biInit().finally(()=>{BI.ready=null;});if(!state.worker){ovStartEarlyTeams();initData();}else{if(BI.ready)await BI.ready;queryPage();}}
+if(which==='administration'){state.page='users';document.title='Rebanho · Administração';$('.topbar .eyebrow').textContent='Central Rebanho';$('#pageTitle').textContent='Administração da plataforma';$('#pageSubtitle').textContent='Usuários, áreas e permissões';$('#activeMenuLabel').textContent='Administração';$('#appMenu .menu-heading strong').textContent='Administração';$('#appMenu .menu-caption').textContent='PLATAFORMA';$('#logFilters')?.classList.add('hidden');$('.filterbar').classList.add('hidden');$('#dataStatus').classList.add('hidden');$('#refreshData').hidden=true;$('#periodChip').hidden=true;$('#lastBaseUpdate').textContent='';$('#content').className='admin-content';renderUsers();return;}$('#refreshData').hidden=which==='commercial'&&!canRefreshBases();$('#periodChip').hidden=false;if(which==='commercial'){$('#content').className='';state.page=state.commercialPage||'overview';$('#activeMenuLabel').textContent=PAGE_META[state.page]?.[0]||'Comercial';$$('#appMenu [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===state.page));$('#logFilters')?.classList.add('hidden');if(!BI.published&&!BI.ready)BI.ready=biInit().finally(()=>{BI.ready=null;});if(!state.worker){ovStartEarlyTeams();initData();}else{if(BI.ready)await BI.ready;queryPage();}}
 else{if(!logPageAllowed(LOG.page))LOG.page=['formation','agenda','transport','overview'].find(logPageAllowed)||'unavailable';
  if(LOG.page==='transport'){LOG.indicatorTab='transport';LOG.kind='transport';}
  state.page='logistics';setStatus('',false);logNav();$('.filterbar').classList.add('hidden');logShow();logLoad(LOG.kind,false,true);if(!LOG.timer)LOG.timer=setInterval(()=>{if(state.module==='logistics'&&!document.hidden){
