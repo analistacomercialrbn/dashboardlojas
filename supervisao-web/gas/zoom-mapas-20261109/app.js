@@ -8919,7 +8919,7 @@ body.rp-full .main{max-width:none!important;padding:14px 18px 40px!important}bod
 // ===== Fechamento da semana (programação e atendimentos da plataforma Força de Vendas) =====
 // Só leitura. Os números vêm da plataforma pelo Apps Script (ação "planning"), já filtrados pelo recorte do usuário.
 // Conversão = atendimento realizado com pedido ligado na plataforma; "declarou venda" é o que o vendedor marcou.
-const PL={data:null,week:'',supervisor:'Todos',loading:false,view:'geral',rca:'',charts:[]};
+const PL={data:null,week:'',sups:[],loading:false,view:'geral',rca:'',charts:[]};
 function plStyle(){
  if($('#plStyle2'))return;
  const s=document.createElement('style');s.id='plStyle2';
@@ -9046,8 +9046,9 @@ async function renderPlanning(force){
  const all=d.linhas||[];
  const roster=Array.isArray(d.vendedores)?d.vendedores:[];
  const sups=[...new Set(all.map(l=>l.supervisor).concat(roster.map(v=>v.supervisor)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
- if(PL.supervisor!=='Todos'&&!sups.includes(PL.supervisor))PL.supervisor='Todos';
- const inSup=l=>PL.supervisor==='Todos'||l.supervisor===PL.supervisor;
+ // Supervisão: dá pra marcar mais de uma; lista vazia = todas.
+ PL.sups=PL.sups.filter(x=>sups.includes(x));
+ const inSup=l=>!PL.sups.length||PL.sups.includes(l.supervisor);
  const scoped=all.filter(inSup);
  const week=scoped.filter(l=>l.semana===PL.week),nextRows=scoped.filter(l=>l.semana===next);
  // Vendedores: todos os ativos da aba RCA (mesmo quem nunca programou) mais quem aparece em alguma semana do período.
@@ -9062,7 +9063,7 @@ async function renderPlanning(force){
  const missing=[...people.values()].filter(p=>!(nextQty(p.cod_rca)>0)).sort((a,b)=>a.rca_nome.localeCompare(b.rca_nome,'pt-BR'));
   const chips=weeks.map(w=>`<button type="button" class="pl-chip ${w===PL.week?'on':''}" data-week="${w}">${w===cur?'Esta semana':w===plAddDays(cur,-7)?'Semana passada':plWeekLabel(w)}</button>`).join('');
  const seg=`<div class="pl-seg"><button type="button" data-view="geral" class="${PL.view!=='rca'?'on':''}">Visão geral</button><button type="button" data-view="rca" class="${PL.view==='rca'?'on':''}">Vendedor a vendedor</button></div>`;
- const bar=`<div class="pl-bar">${seg}<label>Supervisão <select id="plSup"><option value="Todos">Todas</option>${sups.map(s=>`<option ${s===PL.supervisor?'selected':''}>${esc(s)}</option>`).join('')}</select></label><button type="button" class="pl-chip" id="plReload">↻ Atualizar</button></div><div class="pl-bar pl-weeks">${chips}</div>`;
+ const bar=`<div class="pl-bar">${seg}<button type="button" class="pl-chip" id="plReload">↻ Atualizar</button></div><div class="pl-bar pl-sups"><label>Supervisão</label><button type="button" class="pl-chip ${PL.sups.length?'':'on'}" data-sup="all">Todas</button>${sups.map((s,i)=>`<button type="button" class="pl-chip ${PL.sups.includes(s)?'on':''}" data-sup="${i}">${esc(s)}</button>`).join('')}</div><div class="pl-bar pl-weeks">${chips}</div>`;
  const updated=`Dados de ${fmtDate(d.atualizado_em)} às ${new Date(d.atualizado_em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}.`;
  const note=`<p class="pl-note">% atendido conta só os clientes cuja data já passou. "Viraram pedido" = atendimentos com pedido ligado na plataforma (mesmo cliente e vendedor no mês); a ligação de alguns pedidos pode chegar depois. "Marcou venda" é o que o vendedor informou no resultado. Programações recusadas e de treinamento não entram. ${updated}</p>`;
  const pctBar=(label,v,good,warn)=>{const w=v===null?0:Math.min(v,100);return `<div class="pl-prog"><div><span>${label}</span><b class="${plRateCls(v,good,warn)}">${pct(v)}</b></div><i><em class="${plRateCls(v,good,warn)}" style="width:${w}%"></em></i></div>`;};
@@ -9139,6 +9140,6 @@ async function renderPlanning(force){
  $$('[data-view]',c).forEach(b=>b.onclick=()=>{PL.view=b.dataset.view;PL.rca='';renderPlanning();});
  $$('[data-rca]',c).forEach(b=>{const open=()=>{PL.rca=b.dataset.rca;renderPlanning();};b.onclick=open;b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}};});
  const back=$('#plBack',c);if(back)back.onclick=()=>{PL.rca='';renderPlanning();};
- $('#plSup',c).onchange=e=>{PL.supervisor=e.target.value;PL.rca='';renderPlanning();};
+ $$('[data-sup]',c).forEach(b=>b.onclick=()=>{const k=b.dataset.sup;if(k==='all')PL.sups=[];else{const v=sups[Number(k)];PL.sups=PL.sups.includes(v)?PL.sups.filter(x=>x!==v):PL.sups.concat(v);if(PL.sups.length===sups.length)PL.sups=[];}PL.rca='';renderPlanning();});
  $('#plReload',c).onclick=()=>renderPlanning(true);
 }
