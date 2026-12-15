@@ -9044,13 +9044,15 @@ async function renderPlanning(force){
  if(state.page!=='planejamento')return;
  const d=PL.data,cur=d.semana_atual,next=plAddDays(PL.week,7);
  const all=d.linhas||[];
- const sups=[...new Set(all.map(l=>l.supervisor))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ const roster=Array.isArray(d.vendedores)?d.vendedores:[];
+ const sups=[...new Set(all.map(l=>l.supervisor).concat(roster.map(v=>v.supervisor)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
  if(PL.supervisor!=='Todos'&&!sups.includes(PL.supervisor))PL.supervisor='Todos';
  const inSup=l=>PL.supervisor==='Todos'||l.supervisor===PL.supervisor;
  const scoped=all.filter(inSup);
  const week=scoped.filter(l=>l.semana===PL.week),nextRows=scoped.filter(l=>l.semana===next);
- // Vendedores que usam a plataforma: aparecem em alguma semana do período.
- const people=new Map();scoped.forEach(l=>{if(!people.has(String(l.cod_rca)))people.set(String(l.cod_rca),{cod_rca:String(l.cod_rca),rca_nome:l.rca_nome,supervisor:l.supervisor});});
+ // Vendedores: todos os ativos da aba RCA (mesmo quem nunca programou) mais quem aparece em alguma semana do período.
+ const people=new Map();roster.filter(inSup).forEach(v=>{people.set(String(v.cod_rca),{cod_rca:String(v.cod_rca),rca_nome:v.rca_nome,supervisor:v.supervisor});});
+ scoped.forEach(l=>{if(!people.has(String(l.cod_rca)))people.set(String(l.cod_rca),{cod_rca:String(l.cod_rca),rca_nome:l.rca_nome,supervisor:l.supervisor});});
  if(PL.rca&&!people.has(PL.rca))PL.rca='';
  if(PL.rca)PL.view='rca';
  const byRca=new Map(week.map(l=>[String(l.cod_rca),l])),nextBy=new Map(nextRows.map(l=>[String(l.cod_rca),l]));
