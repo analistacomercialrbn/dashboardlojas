@@ -1000,6 +1000,8 @@ body.bi-editing #content{padding-bottom:90px}
 .ov-margin-toggle input{width:14px!important;height:14px!important;min-height:0!important;margin:0!important;padding:0!important;accent-color:#14275c}
 body.ov-page[data-module=commercial] #ovCopy,body.ov-page[data-module=commercial] #ovDownload{font:600 12.5px Inter,system-ui,sans-serif;padding:8px 13px;border-radius:9px;min-height:34px;border:1px solid #d5dbe6;background:#fff;color:#14275c;cursor:pointer}
 body.ov-page[data-module=commercial] #ovDownload{background:#14275c;color:#fff;border-color:#14275c}
+/* Copiar e baixar imagem: só o desenho; o nome aparece ao passar o mouse */
+#ovCopy.icon-btn,#ovDownload.icon-btn,body.ov-page[data-module=commercial] #ovCopy.icon-btn,body.ov-page[data-module=commercial] #ovDownload.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-height:34px;padding:0;flex:none}#ovCopy.icon-btn svg,#ovDownload.icon-btn svg{display:block;width:18px;height:18px;flex:none}#ovCopy.busy svg,#ovDownload.busy svg{animation:icoPulse 1s ease-in-out infinite}@keyframes icoPulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){#ovCopy.busy svg,#ovDownload.busy svg{animation:none}}
 .ov-export-status{font-size:12px;color:#3d4866;margin:0 0 10px}
 /* Página */
 #content.ov-report{display:flex;flex-direction:column;gap:16px;color:#0f1b3d;font-family:Inter,system-ui,sans-serif}
@@ -3407,6 +3409,6 @@ onmessage=async(e)=>{
   }
 };
 </script>
-  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@18b73ad761b4d0a20c0497d809d724f305571ec2/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-xU/V11bOjqVSabMndDWcFG8whltYh8BMwXET0hJxQS12sgiRvwJ7Ha4QNUepjm7Q" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
+  <script defer src="https://cdn.jsdelivr.net/gh/analistacomercialrbn/dashboardlojas@62c12eebf88381c713db3a68de2cb57322213799/supervisao-web/gas/zoom-mapas-20261109/app.js" integrity="sha384-6UhZvCmsKj+HIzq7JwDzek/9Kw5nntxLVU/vCeWVI1+GyK7ldqAoLLEAQog9IsiN" crossorigin="anonymous" onerror="document.body.insertAdjacentHTML('afterbegin','&lt;p style=&quot;margin:24px;padding:16px;border-radius:12px;background:#fbe9e7;color:#7a1a12;font:600 15px system-ui&quot;&gt;Não foi possível carregar a tela com segurança. Recarregue a página; se continuar, avise o administrador.&lt;/p&gt;')"></script>
 </body>
 </html>
